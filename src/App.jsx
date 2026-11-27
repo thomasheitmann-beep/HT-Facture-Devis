@@ -2833,7 +2833,7 @@ function buildMailtoLink(doc, party, settings, docKind) {
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-function PrintableDoc({ type, doc, client, chantier, site, billing, settings, cgv, gammeMaintenance, onClose }) {
+function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, gammeMaintenance, onClose }) {
   const totals = computeTotals(doc.lignes, doc.remiseGlobale, docTaux(doc, settings));
   const isDevis = type === "devis";
   const isCommande = type === "commande";
@@ -2993,24 +2993,15 @@ function PrintableDoc({ type, doc, client, chantier, site, billing, settings, cg
                 </div>
               )}
             </div>
-            {!isCommande && billing && (!isDevis || doc.factAfficher !== false) && (
-              <div className="bg-slate-50 rounded-lg p-3 sm:col-span-2">
-                <div className="text-slate-600 uppercase tracking-wide font-semibold mb-1">Adresse de facturation</div>
-                <div className="font-medium text-slate-800">{billing.raisonSociale || client?.societe}</div>
-                {billing.adresse && <div className="text-slate-500">{billing.adresse}</div>}
-                <div className="text-slate-500">{billing.cp} {billing.ville}</div>
-                {billing.pays && <div className="text-slate-500">{billing.pays}</div>}
+            {(addresses || []).map((ad) => (
+              <div key={ad.key} className="bg-slate-50 rounded-lg p-3">
+                <div className="text-slate-600 uppercase tracking-wide font-semibold mb-1">{ad.label}</div>
+                <div className="font-medium text-slate-800">{ad.raisonSociale}</div>
+                {ad.adresse && <div className="text-slate-500">{ad.adresse}</div>}
+                {(ad.cp || ad.ville) && <div className="text-slate-500">{ad.cp} {ad.ville}</div>}
+                {ad.pays && <div className="text-slate-500">{ad.pays}</div>}
               </div>
-            )}
-            {!isCommande && site && (
-              <div className="bg-slate-50 rounded-lg p-3 sm:col-span-2">
-                <div className="text-slate-600 uppercase tracking-wide font-semibold mb-1">Site d'intervention</div>
-                <div className="font-medium text-slate-800">{site.societe}</div>
-                {site.adresse && <div className="text-slate-500">{site.adresse}</div>}
-                <div className="text-slate-500">{site.cp} {site.ville}</div>
-                {site.pays && <div className="text-slate-500">{site.pays}</div>}
-              </div>
-            )}
+            ))}
           </div>
 
           {isDevis && buildPreambuleText(doc) && (
@@ -3138,7 +3129,7 @@ function PrintableDoc({ type, doc, client, chantier, site, billing, settings, cg
                 {doc.factInvitation !== false && (
                   <div className="mt-3 text-slate-600">
                     <p>
-                      {billing && doc.factAfficher !== false
+                      {(addresses || []).some((ad) => ad.key === "facturation")
                         ? "La facture sera adressée à l'adresse de facturation indiquée en en-tête du devis. Si une autre entité ou une autre adresse doit figurer sur la facture, merci de nous la préciser :"
                         : "Si la facture doit être adressée à une entité ou à une adresse différente de celle du client, merci de nous la préciser :"}
                     </p>
@@ -3450,60 +3441,195 @@ function PartyDetailsCard({ party, fields, onSave }) {
   );
 }
 
-// Choix de l'adresse de facturation d'un devis ou d'une facture : celle de
-// la fiche client, une autre entité de la base clients, ou une saisie manuelle.
-// Pour un devis, deux options : l'afficher sur le devis, et inviter le client
-// à préciser une adresse de facturation différente.
-function BillingAddressPicker({ doc, setDoc, clients, isDevis = false }) {
-  const mode = doc.factMode || "client";
-  const cl = clients.find((x) => x.id === doc.clientId);
-  const setManuel = (patch) => setDoc({ ...doc, factManuel: { ...(doc.factManuel || {}), ...patch } });
+// ---------------------------------------------------------------------------
+// ADRESSES : l'adresse du client est toujours présente ; les autres rôles
+// (site, facturation, payeur, livraison) sont facultatifs. Pour chacun :
+// non utilisée / identique au client / autre entité de la base / saisie
+// manuelle, plus une case « Afficher sur le document ».
+// Données : doc.adresses = { site, facturation, paiement, livraison }, chacun
+// { mode: "none"|"client"|"base"|"manuelle", entiteId, manuel{...}, afficher }.
+// Valeurs par défaut sur la fiche client : client.adrDefaut = { facturation,
+// paiement, livraison } (même forme).
+// ---------------------------------------------------------------------------
+const ADDR_ROLES = {
+  site: { key: "site", label: "Site d'intervention", aide: "Lieu où les travaux sont réalisés." },
+  facturation: { key: "facturation", label: "Adresse de facturation", aide: "Entité à laquelle la facture est adressée." },
+  paiement: { key: "paiement", label: "Adresse du payeur", aide: "Entité ou service comptable qui règle, lorsqu'il diffère de l'entité facturée." },
+  livraison: { key: "livraison", label: "Adresse de livraison", aide: "Lieu où le matériel doit être livré." },
+};
+const ROLES_DOC = ["site", "facturation", "paiement", "livraison"];
+const ROLES_DEFAUT_CLIENT = ["facturation", "paiement", "livraison"];
+const ROLES_COMMANDE = ["facturation", "paiement", "livraison"];
+
+const adrVide = () => ({ mode: "none", entiteId: "", manuel: { raisonSociale: "", adresse: "", cp: "", ville: "", pays: "" }, afficher: true });
+const adrClone = (a) => ({ ...adrVide(), ...(a || {}), manuel: { ...adrVide().manuel, ...((a && a.manuel) || {}) } });
+const adressesVides = (keys) => Object.fromEntries(keys.map((k) => [k, adrVide()]));
+
+// Adresses par défaut d'une fiche client (reprend les anciens champs fact* si
+// la fiche n'a pas encore été rouverte).
+function clientDefaults(cl) {
+  const out = adressesVides(ROLES_DEFAUT_CLIENT);
+  if (!cl) return out;
+  if (cl.adrDefaut) {
+    ROLES_DEFAUT_CLIENT.forEach((k) => { if (cl.adrDefaut[k]) out[k] = adrClone(cl.adrDefaut[k]); });
+    return out;
+  }
+  if (cl.factDifferente) {
+    out.facturation = {
+      ...adrVide(), mode: "manuelle", afficher: true,
+      manuel: { raisonSociale: cl.factRaisonSociale || cl.societe || "", adresse: cl.factAdresse || "", cp: cl.factCp || "", ville: cl.factVille || "", pays: cl.factPays || "" },
+    };
+  }
+  return out;
+}
+
+// Pré-remplit facturation / payeur / livraison depuis la fiche client (le site est conservé).
+function applyClientDefaults(current, cl) {
+  const d = clientDefaults(cl);
+  return { ...adressesVides(ROLES_DOC), ...(current || {}), facturation: d.facturation, paiement: d.paiement, livraison: d.livraison };
+}
+
+// Migration des documents créés avant ce bloc : siteId, factMode, factEntiteId,
+// factManuel, factAfficher et anciens champs fact* du client. Rien n'est perdu.
+function migrateAdresses(d, clients) {
+  if (!d || d.adresses) return d;
+  const a = adressesVides(ROLES_DOC);
+  if (d.siteId) a.site = { ...adrVide(), mode: "base", entiteId: d.siteId };
+  const cl = (clients || []).find((x) => x.id === d.clientId);
+  const afficher = d.factAfficher !== false;
+  if (d.factMode === "base" && d.factEntiteId) {
+    a.facturation = { ...adrVide(), mode: "base", entiteId: d.factEntiteId, afficher };
+  } else if (d.factMode === "manuelle") {
+    a.facturation = { ...adrVide(), mode: "manuelle", manuel: { ...adrVide().manuel, ...(d.factManuel || {}) }, afficher };
+  } else {
+    const f = clientDefaults(cl).facturation;
+    if (f.mode !== "none") a.facturation = { ...f, afficher };
+  }
+  return { ...d, adresses: a };
+}
+
+function resolveAddr(a, party, clients) {
+  if (!a || !a.mode || a.mode === "none") return null;
+  const fromEntity = (e) => e ? { raisonSociale: e.societe || e.raisonSociale || "", adresse: e.adresse || "", cp: e.cp || "", ville: e.ville || "", pays: e.pays || "" } : null;
+  if (a.mode === "client") return fromEntity(party);
+  if (a.mode === "base") return fromEntity((clients || []).find((x) => x.id === a.entiteId));
+  if (a.mode === "manuelle") {
+    const m = a.manuel || {};
+    return m.raisonSociale || m.adresse || m.cp || m.ville ? { ...m } : null;
+  }
+  return null;
+}
+
+// Adresses à imprimer : seulement celles qui sont utilisées ; une adresse
+// identique à celle du client n'est répétée que si « Afficher » est coché.
+function buildPrintAddresses(doc, party, clients, keys) {
+  const d = migrateAdresses(doc, clients);
+  return keys
+    .map((k) => {
+      const a = d && d.adresses && d.adresses[k];
+      const r = resolveAddr(a, party, clients);
+      if (!r) return null;
+      const show = a.mode === "client" ? a.afficher === true : a.afficher !== false;
+      if (!show) return null;
+      return { key: k, label: ADDR_ROLES[k].label, ...r };
+    })
+    .filter(Boolean);
+}
+
+function AddrRoleEditor({ role, value, onChange, clients, clientLabel, showAfficher }) {
+  const a = adrClone(value);
+  const set = (patch) => onChange({ ...a, ...patch });
+  const setM = (patch) => onChange({ ...a, manuel: { ...a.manuel, ...patch } });
+  const ent = a.mode === "base" ? clients.find((x) => x.id === a.entiteId) : null;
   return (
-    <div className="md:col-span-4 border border-slate-200 rounded-xl p-3 bg-slate-50">
-      <div className="text-sm font-medium text-slate-700 mb-2">Adresse de facturation</div>
-      <Select value={mode} onChange={(e) => setDoc({ ...doc, factMode: e.target.value })}>
-        <option value="client">Celle du client (selon sa fiche)</option>
-        <option value="base">Une autre entité de la base clients</option>
-        <option value="manuelle">Saisie manuelle pour {isDevis ? "ce devis" : "cette facture"}</option>
-      </Select>
-      {mode === "client" && (
-        <p className="text-xs text-slate-500 mt-2">
-          {cl?.factDifferente
-            ? "La fiche de ce client prévoit une adresse de facturation distincte : elle sera utilisée."
-            : "Aucune adresse distincte : seule l'adresse du client sera utilisée. Choisissez une autre option si la facture doit être adressée ailleurs."}
-        </p>
-      )}
-      {mode === "base" && (
+    <div className="border border-slate-200 rounded-lg p-3 bg-white">
+      <div className="flex flex-col md:flex-row md:items-center gap-2">
+        <div className="md:w-60">
+          <div className="text-sm font-medium text-slate-700">{role.label}</div>
+          <div className="text-xs text-slate-500">{role.aide}</div>
+        </div>
+        <div className="flex-1">
+          <Select value={a.mode} onChange={(e) => set({ mode: e.target.value, afficher: e.target.value !== "client" })}>
+            <option value="none">Non utilisée</option>
+            <option value="client">Identique {clientLabel}</option>
+            <option value="base">Une autre entité de la base clients</option>
+            <option value="manuelle">Saisie manuelle</option>
+          </Select>
+        </div>
+      </div>
+      {a.mode === "base" && (
         <div className="mt-2">
           <PartyAutocomplete
             items={clients}
             getName={(x) => x.societe}
-            value={doc.factEntiteId}
-            onSelect={(id) => setDoc({ ...doc, factEntiteId: id })}
-            placeholder="Rechercher l'entité à facturer dans la base clients"
+            value={a.entiteId}
+            onSelect={(id) => set({ entiteId: id })}
+            placeholder="Rechercher dans la base clients (site et adresse uniquement)"
           />
+          {ent && (
+            <div className="flex items-start justify-between gap-2 border border-slate-200 rounded-lg p-2 mt-2 bg-slate-50 text-sm text-slate-600">
+              <div>
+                <div className="font-medium text-slate-700">{ent.societe}</div>
+                {ent.adresse && <div>{ent.adresse}</div>}
+                <div>{ent.cp} {ent.ville}</div>
+                {ent.pays && <div>{ent.pays}</div>}
+              </div>
+              <button type="button" onClick={() => set({ entiteId: "" })} className="text-slate-400 hover:text-red-600 p-1" title="Retirer"><X size={14} /></button>
+            </div>
+          )}
         </div>
       )}
-      {mode === "manuelle" && (
+      {a.mode === "manuelle" && (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
-          <Field label="Raison sociale" className="md:col-span-4"><TextInput value={doc.factManuel?.raisonSociale || ""} onChange={(e) => setManuel({ raisonSociale: e.target.value })} /></Field>
-          <Field label="Adresse" className="md:col-span-4"><TextInput value={doc.factManuel?.adresse || ""} onChange={(e) => setManuel({ adresse: e.target.value })} /></Field>
-          <Field label="Code postal"><TextInput value={doc.factManuel?.cp || ""} onChange={(e) => setManuel({ cp: e.target.value })} /></Field>
-          <Field label="Ville"><TextInput value={doc.factManuel?.ville || ""} onChange={(e) => setManuel({ ville: e.target.value })} /></Field>
-          <Field label="Pays" className="md:col-span-2"><TextInput value={doc.factManuel?.pays || ""} onChange={(e) => setManuel({ pays: e.target.value })} placeholder="France (par défaut si vide)" /></Field>
+          <Field label="Raison sociale" className="md:col-span-4"><TextInput value={a.manuel.raisonSociale} onChange={(e) => setM({ raisonSociale: e.target.value })} /></Field>
+          <Field label="Adresse" className="md:col-span-4"><TextInput value={a.manuel.adresse} onChange={(e) => setM({ adresse: e.target.value })} /></Field>
+          <Field label="Code postal"><TextInput value={a.manuel.cp} onChange={(e) => setM({ cp: e.target.value })} /></Field>
+          <Field label="Ville"><TextInput value={a.manuel.ville} onChange={(e) => setM({ ville: e.target.value })} /></Field>
+          <Field label="Pays" className="md:col-span-2"><TextInput value={a.manuel.pays} onChange={(e) => setM({ pays: e.target.value })} placeholder="France (par défaut si vide)" /></Field>
         </div>
       )}
+      {showAfficher && a.mode !== "none" && (
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer mt-2">
+          <input type="checkbox" checked={a.mode === "client" ? a.afficher === true : a.afficher !== false} onChange={(e) => set({ afficher: e.target.checked })} className="rounded border-slate-300" />
+          Afficher sur le document{a.mode === "client" ? " (adresse déjà indiquée : non répétée si décoché)" : ""}
+        </label>
+      )}
+    </div>
+  );
+}
+
+// Bloc « Adresses » commun aux devis, factures et commandes d'achat.
+function AddressesBlock({ doc, setDoc, clients, client, keys, isDevis = false, clientLabel = "au client", withDefaults = true }) {
+  const adr = doc.adresses || {};
+  const setRole = (k, v) => setDoc({ ...doc, adresses: { ...adr, [k]: v } });
+  const cd = clientDefaults(client);
+  const hasDefaults = withDefaults && client && ROLES_DEFAUT_CLIENT.some((k) => cd[k].mode !== "none");
+  return (
+    <div className="md:col-span-4 border border-slate-200 rounded-xl p-3 bg-slate-50">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <div className="text-sm font-medium text-slate-700">Adresses</div>
+        {hasDefaults && (
+          <button type="button" onClick={() => setDoc({ ...doc, adresses: applyClientDefaults(adr, client) })} className="text-xs text-amber-600 hover:underline">
+            Appliquer les adresses par défaut de la fiche client
+          </button>
+        )}
+      </div>
+      <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-2 mb-2">
+        <span className="font-medium text-slate-700">{clientLabel === "au client" ? "Adresse du client" : "Adresse du fournisseur"}</span>
+        {" — toujours présente. "}
+        {client ? [client.societe || client.raisonSociale, client.adresse, [client.cp, client.ville].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "aucun sélectionné"}
+      </div>
+      <p className="text-xs text-slate-500 mb-2">N'activez que les adresses utiles : seules celles-ci apparaîtront sur le document imprimé.</p>
+      <div className="space-y-2">
+        {keys.map((k) => (
+          <AddrRoleEditor key={k} role={ADDR_ROLES[k]} value={adr[k]} onChange={(v) => setRole(k, v)} clients={clients} clientLabel={clientLabel} showAfficher />
+        ))}
+      </div>
       {isDevis && (
-        <div className="mt-3 pt-3 border-t border-slate-200 space-y-1.5">
-          <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-            <input type="checkbox" checked={doc.factAfficher !== false} onChange={(e) => setDoc({ ...doc, factAfficher: e.target.checked })} className="rounded border-slate-300" />
-            Afficher l'adresse de facturation sur le devis (si elle diffère de celle du client)
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-            <input type="checkbox" checked={doc.factInvitation !== false} onChange={(e) => setDoc({ ...doc, factInvitation: e.target.checked })} className="rounded border-slate-300" />
-            Inviter le client à préciser, sur le devis signé, une adresse de facturation différente
-          </label>
-        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer mt-3 pt-3 border-t border-slate-200">
+          <input type="checkbox" checked={doc.factInvitation !== false} onChange={(e) => setDoc({ ...doc, factInvitation: e.target.checked })} className="rounded border-slate-300" />
+          Inviter le client à préciser, sur le devis signé, une adresse de facturation différente
+        </label>
       )}
     </div>
   );
@@ -3511,7 +3637,7 @@ function BillingAddressPicker({ doc, setDoc, clients, isDevis = false }) {
 
 function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onCancel, onConvert, saveClients, openPreview }) {
   const [doc, setDoc] = useState(
-    initial || {
+    initial ? migrateAdresses(initial, clients) : {
       id: uid(),
       numero: nextNumber(devisList, settings.numPrefixDevis || "DEV", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale),
       date: today(),
@@ -3520,12 +3646,8 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
       clientId: clients[0]?.id || "",
       objet: "Intervention de maintenance",
       refClient: "",
-      siteId: "",
+      adresses: applyClientDefaults(null, clients[0]),
       regimeTva: "normal",
-      factMode: "client",
-      factEntiteId: "",
-      factManuel: { raisonSociale: "", adresse: "", cp: "", ville: "", pays: "" },
-      factAfficher: true,
       factInvitation: true,
       preambuleInclure: false,
       preambuleHoraire: HORAIRE_PRESETS[0],
@@ -3653,7 +3775,7 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
             items={clients}
             getName={(c) => c.societe}
             value={doc.clientId}
-            onSelect={(id) => { const cl = clients.find((x) => x.id === id); setDoc({ ...doc, clientId: id, regimeTva: cl?.regimeTva || "normal" }); }}
+            onSelect={(id) => { const cl = clients.find((x) => x.id === id); setDoc({ ...doc, clientId: id, regimeTva: cl?.regimeTva || "normal", adresses: applyClientDefaults(doc.adresses, cl) }); }}
             placeholder="Rechercher ou saisir un client…"
             onCreateNew={(name) => {
               const created = { id: uid(), code: `CLI-${String(clients.length + 1).padStart(4, "0")}`, societe: name, contact: "", adresse: "", cp: "", ville: "", pays: "", email: "", telephones: [] };
@@ -3678,27 +3800,7 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
             {Object.entries(REGIMES_TVA).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </Select>
         </Field>
-        <BillingAddressPicker doc={doc} setDoc={setDoc} clients={clients} isDevis />
-        <Field label="Site d'intervention (base clients — site et adresse uniquement)" className="md:col-span-4">
-          <PartyAutocomplete
-            items={clients}
-            getName={(c) => c.societe}
-            value={doc.siteId}
-            onSelect={(id) => setDoc({ ...doc, siteId: id })}
-            placeholder="Rechercher un site — laisser vide si identique au client"
-          />
-          {doc.siteId && clients.find((c) => c.id === doc.siteId) && (
-            <div className="flex items-start justify-between gap-2 border border-slate-200 rounded-xl p-3 mt-2 bg-slate-50 text-sm text-slate-600">
-              <div>
-                <div className="font-medium text-slate-700">{clients.find((c) => c.id === doc.siteId).societe}</div>
-                {clients.find((c) => c.id === doc.siteId).adresse && <div>{clients.find((c) => c.id === doc.siteId).adresse}</div>}
-                <div>{clients.find((c) => c.id === doc.siteId).cp} {clients.find((c) => c.id === doc.siteId).ville}</div>
-                {clients.find((c) => c.id === doc.siteId).pays && <div>{clients.find((c) => c.id === doc.siteId).pays}</div>}
-              </div>
-              <button type="button" onClick={() => setDoc({ ...doc, siteId: "" })} className="text-slate-400 hover:text-red-600 p-1" title="Retirer le site"><X size={14} /></button>
-            </div>
-          )}
-        </Field>
+        <AddressesBlock doc={doc} setDoc={setDoc} clients={clients} client={clients.find((c) => c.id === doc.clientId) || null} keys={ROLES_DOC} isDevis />
       </div>
 
       <div className="border border-slate-200 rounded-xl p-4 mb-4">
@@ -3953,7 +4055,7 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
 
 function FactureForm({ initial, clients, catalog, facturesList, settings, onSave, onCancel, saveClients, openPreview }) {
   const [doc, setDoc] = useState(
-    initial || {
+    initial ? migrateAdresses(initial, clients) : {
       id: uid(),
       numero: nextNumber(facturesList, settings.numPrefixFacture || "FAC", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale),
       dateEmission: today(),
@@ -3961,13 +4063,10 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
       statut: "À émettre",
       datePaiement: "",
       refDevisId: "",
-      siteId: "",
+      adresses: applyClientDefaults(null, clients[0]),
       regimeTva: "normal",
       refCommandeClient: "",
       numeroEngagement: "",
-      factMode: "client",
-      factEntiteId: "",
-      factManuel: { raisonSociale: "", adresse: "", cp: "", ville: "", pays: "" },
       refDevisNumero: "",
       type: "Complète",
       clientId: clients[0]?.id || "",
@@ -4045,7 +4144,7 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
             items={clients}
             getName={(c) => c.societe}
             value={doc.clientId}
-            onSelect={(id) => { const cl = clients.find((x) => x.id === id); setDoc({ ...doc, clientId: id, regimeTva: cl?.regimeTva || "normal", echeance: addDays(doc.dateEmission, parseDelaiJours(cl?.delaiPaiement || settings.delaiPaiement)) }); }}
+            onSelect={(id) => { const cl = clients.find((x) => x.id === id); setDoc({ ...doc, clientId: id, regimeTva: cl?.regimeTva || "normal", adresses: applyClientDefaults(doc.adresses, cl), echeance: addDays(doc.dateEmission, parseDelaiJours(cl?.delaiPaiement || settings.delaiPaiement)) }); }}
             placeholder="Rechercher ou saisir un client…"
             onCreateNew={(name) => {
               const created = { id: uid(), code: `CLI-${String(clients.length + 1).padStart(4, "0")}`, societe: name, contact: "", adresse: "", cp: "", ville: "", pays: "", email: "", telephones: [] };
@@ -4073,27 +4172,7 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
         <Field label="N° d'engagement (clients publics)" className="md:col-span-2">
           <TextInput value={doc.numeroEngagement || ""} onChange={(e) => setDoc({ ...doc, numeroEngagement: e.target.value })} />
         </Field>
-        <BillingAddressPicker doc={doc} setDoc={setDoc} clients={clients} />
-        <Field label="Site d'intervention (base clients — site et adresse uniquement)" className="md:col-span-4">
-          <PartyAutocomplete
-            items={clients}
-            getName={(c) => c.societe}
-            value={doc.siteId}
-            onSelect={(id) => setDoc({ ...doc, siteId: id })}
-            placeholder="Rechercher un site — laisser vide si identique au client"
-          />
-          {doc.siteId && clients.find((c) => c.id === doc.siteId) && (
-            <div className="flex items-start justify-between gap-2 border border-slate-200 rounded-xl p-3 mt-2 bg-slate-50 text-sm text-slate-600">
-              <div>
-                <div className="font-medium text-slate-700">{clients.find((c) => c.id === doc.siteId).societe}</div>
-                {clients.find((c) => c.id === doc.siteId).adresse && <div>{clients.find((c) => c.id === doc.siteId).adresse}</div>}
-                <div>{clients.find((c) => c.id === doc.siteId).cp} {clients.find((c) => c.id === doc.siteId).ville}</div>
-                {clients.find((c) => c.id === doc.siteId).pays && <div>{clients.find((c) => c.id === doc.siteId).pays}</div>}
-              </div>
-              <button type="button" onClick={() => setDoc({ ...doc, siteId: "" })} className="text-slate-400 hover:text-red-600 p-1" title="Retirer le site"><X size={14} /></button>
-            </div>
-          )}
-        </Field>
+        <AddressesBlock doc={doc} setDoc={setDoc} clients={clients} client={clients.find((c) => c.id === doc.clientId) || null} keys={ROLES_DOC} />
       </div>
       {doc.refDevisNumero && (
         <div className="text-xs text-slate-500 mb-4">
@@ -4194,11 +4273,8 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
       refDevisNumero: d.numero,
       type,
       clientId: d.clientId,
-      siteId: d.siteId || "",
+      adresses: migrateAdresses(d, clients).adresses,
       regimeTva: d.regimeTva || "normal",
-      factMode: d.factMode || "client",
-      factEntiteId: d.factEntiteId || "",
-      factManuel: d.factManuel || { raisonSociale: "", adresse: "", cp: "", ville: "", pays: "" },
       refCommandeClient: d.refClient || "",
       numeroEngagement: "",
       objet: d.objet,
@@ -4473,7 +4549,7 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
 
 function CommandeForm({ initial, fournisseurs, clients, commandesList, settings, onSave, onCancel, saveFournisseurs, openPreview }) {
   const [doc, setDoc] = useState(
-    initial || {
+    initial ? migrateAdresses(initial, clients) : {
       id: uid(),
       numero: nextNumber(commandesList, settings.numPrefixCommande || "CDA", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale),
       date: today(),
@@ -4484,6 +4560,7 @@ function CommandeForm({ initial, fournisseurs, clients, commandesList, settings,
       delaiLivraison: "",
       chantierId: "",
       chantierRepere: "",
+      adresses: adressesVides(ROLES_DOC),
       lignes: [],
       remiseGlobale: 0,
       conditions: "Livraison à l'adresse de HT Maintenance sauf indication contraire. Merci de confirmer la commande et le délai de livraison par retour.",
@@ -4586,6 +4663,10 @@ function CommandeForm({ initial, fournisseurs, clients, commandesList, settings,
             </Field>
           </div>
         )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+        <AddressesBlock doc={doc} setDoc={setDoc} clients={clients} client={fournisseurs.find((f) => f.id === doc.fournisseurId) || null} keys={ROLES_COMMANDE} clientLabel="au fournisseur" withDefaults={false} />
       </div>
 
       <LinesEditor lignes={doc.lignes} setLignes={(l) => setDoc({ ...doc, lignes: l })} catalog={[]} />
@@ -5083,6 +5164,7 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
   if (viewing) {
     return (
       <ClientDossier
+        clients={clients}
         client={viewing}
         devisList={devisList}
         facturesList={facturesList}
@@ -5177,26 +5259,21 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
                 </button>
               </div>
             </Field>
-            <div className="md:col-span-4 border border-slate-200 rounded-xl p-3 bg-slate-50">
-              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!editing.factDifferente}
-                  onChange={(e) => setEditing({ ...editing, factDifferente: e.target.checked })}
-                  className="rounded border-slate-300"
+            <div className="md:col-span-4 border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2">
+              <div className="text-sm font-medium text-slate-700">Adresses par défaut pour les devis, factures et commandes</div>
+              <p className="text-xs text-slate-500">L'adresse ci-dessus est celle du client. Indiquez ici les autres adresses utiles : elles seront proposées automatiquement et restent modifiables document par document.</p>
+              {ROLES_DEFAUT_CLIENT.map((k) => (
+                <AddrRoleEditor
+                  key={k}
+                  role={ADDR_ROLES[k]}
+                  value={clientDefaults(editing)[k]}
+                  onChange={(v) => setEditing({ ...editing, adrDefaut: { ...clientDefaults(editing), [k]: v } })}
+                  clients={clients.filter((x) => x.id !== editing.id)}
+                  clientLabel="à l'adresse de ce client"
+                  showAfficher={false}
                 />
-                Facturer une autre entité ou une autre adresse (raison sociale et adresse de facturation distinctes)
-              </label>
-              {editing.factDifferente && (
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
-                  <Field label="Raison sociale de facturation" className="md:col-span-4"><TextInput value={editing.factRaisonSociale || ""} onChange={(e) => setEditing({ ...editing, factRaisonSociale: e.target.value })} /></Field>
-                  <Field label="Adresse de facturation" className="md:col-span-4"><TextInput value={editing.factAdresse || ""} onChange={(e) => setEditing({ ...editing, factAdresse: e.target.value })} /></Field>
-                  <Field label="Code postal"><TextInput value={editing.factCp || ""} onChange={(e) => setEditing({ ...editing, factCp: e.target.value })} /></Field>
-                  <Field label="Ville"><TextInput value={editing.factVille || ""} onChange={(e) => setEditing({ ...editing, factVille: e.target.value })} /></Field>
-                  <Field label="Pays"><TextInput value={editing.factPays || ""} onChange={(e) => setEditing({ ...editing, factPays: e.target.value })} placeholder="France (par défaut si vide)" /></Field>
-                  <Field label="E-mail de facturation"><TextInput value={editing.factEmail || ""} onChange={(e) => setEditing({ ...editing, factEmail: e.target.value })} /></Field>
-                </div>
-              )}
+              ))}
+              <Field label="E-mail de facturation"><TextInput value={editing.factEmail || ""} onChange={(e) => setEditing({ ...editing, factEmail: e.target.value })} /></Field>
             </div>
             <div className="md:col-span-4 border border-slate-200 rounded-xl p-3 bg-slate-50">
               <div className="text-sm font-medium text-slate-700 mb-3">Informations administratives et de facturation</div>
@@ -5306,7 +5383,7 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
   );
 }
 
-function ClientDossier({ client, devisList, facturesList, commandesList, settings, openPreview, onBack }) {
+function ClientDossier({ client, clients, devisList, facturesList, commandesList, settings, openPreview, onBack }) {
   const devis = devisList.filter((d) => d.clientId === client.id);
   const factures = facturesList.filter((f) => f.clientId === client.id);
   const commandes = commandesList.filter((c) => c.chantierId === client.id);
@@ -5327,16 +5404,32 @@ function ClientDossier({ client, devisList, facturesList, commandesList, setting
           {(client.cp || client.ville) && <div>{client.cp} {client.ville}</div>}
           {client.pays && <div>{client.pays}</div>}
           {client.email && <div>{client.email}</div>}
-          {client.factDifferente && (
-            <div className="pt-2 mt-2 border-t border-slate-100">
-              <div className="text-xs text-slate-400 uppercase tracking-wide">Facturation</div>
-              {client.factRaisonSociale && <div className="font-medium text-slate-700">{client.factRaisonSociale}</div>}
-              {client.factAdresse && <div>{client.factAdresse}</div>}
-              {(client.factCp || client.factVille) && <div>{client.factCp} {client.factVille}</div>}
-              {client.factPays && <div>{client.factPays}</div>}
-              {client.factEmail && <div>{client.factEmail}</div>}
-            </div>
-          )}
+          {(() => {
+            const dd = clientDefaults(client);
+            const rows = ROLES_DEFAUT_CLIENT.filter((k) => dd[k].mode !== "none");
+            if (rows.length === 0 && !client.factEmail) return null;
+            return (
+              <div className="pt-2 mt-2 border-t border-slate-100 space-y-2">
+                {rows.map((k) => {
+                  const r = dd[k].mode === "client" ? null : resolveAddr(dd[k], client, clients || []);
+                  return (
+                    <div key={k}>
+                      <div className="text-xs text-slate-400 uppercase tracking-wide">{ADDR_ROLES[k].label}</div>
+                      {dd[k].mode === "client" ? <div>Identique à l'adresse du client</div> : r ? (
+                        <>
+                          {r.raisonSociale && <div className="font-medium text-slate-700">{r.raisonSociale}</div>}
+                          {r.adresse && <div>{r.adresse}</div>}
+                          {(r.cp || r.ville) && <div>{r.cp} {r.ville}</div>}
+                          {r.pays && <div>{r.pays}</div>}
+                        </>
+                      ) : <div>—</div>}
+                    </div>
+                  );
+                })}
+                {client.factEmail && <div>E-mail de facturation : {client.factEmail}</div>}
+              </div>
+            );
+          })()}
           {(client.siren || client.tvaIntra || client.delaiPaiement || client.clientPublic || (client.regimeTva && client.regimeTva !== "normal")) && (
             <div className="pt-2 mt-2 border-t border-slate-100">
               <div className="text-xs text-slate-400 uppercase tracking-wide">Informations administratives</div>
@@ -7028,28 +7121,10 @@ export default function App() {
       ? fournisseurs.find((f) => f.id === preview.doc.fournisseurId)
       : clients.find((c) => c.id === preview.doc.clientId)
     : null;
-  // Adresse de facturation à imprimer sur une facture : autre entité de la
-  // base, saisie manuelle, ou adresse de facturation prévue sur la fiche client.
-  const previewBilling = (() => {
-    if (!preview || preview.type === "commande") return null;
-    const d = preview.doc;
-    if (d.factMode === "base") {
-      const e = clients.find((x) => x.id === d.factEntiteId);
-      return e ? { raisonSociale: e.societe, adresse: e.adresse, cp: e.cp, ville: e.ville, pays: e.pays } : null;
-    }
-    if (d.factMode === "manuelle") {
-      const m = d.factManuel || {};
-      return m.raisonSociale || m.adresse ? m : null;
-    }
-    const cl = clients.find((x) => x.id === d.clientId);
-    return cl && cl.factDifferente
-      ? { raisonSociale: cl.factRaisonSociale || cl.societe, adresse: cl.factAdresse, cp: cl.factCp, ville: cl.factVille, pays: cl.factPays }
-      : null;
-  })();
-  const previewSite =
-    preview && preview.type !== "commande" && preview.doc.siteId
-      ? clients.find((c) => c.id === preview.doc.siteId)
-      : null;
+  // Adresses utiles à imprimer (client toujours présent ; les autres selon le bloc « Adresses »).
+  const previewAddresses = preview
+    ? buildPrintAddresses(preview.doc, previewClient, clients, preview.type === "commande" ? ROLES_COMMANDE : ROLES_DOC)
+    : [];
   const previewChantier =
     preview && preview.type === "commande" && preview.doc.chantierId
       ? clients.find((c) => c.id === preview.doc.chantierId)
@@ -7204,8 +7279,7 @@ export default function App() {
           doc={preview.doc}
           client={previewClient}
           chantier={previewChantier}
-          site={previewSite}
-          billing={previewBilling}
+          addresses={previewAddresses}
           settings={settings}
           cgv={cgv}
           gammeMaintenance={gammeMaintenance}
