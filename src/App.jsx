@@ -3167,15 +3167,23 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
             </div>
           )}
 
-          <table className="w-full text-xs mb-4">
+          <table className="w-full text-xs mb-4 table-fixed">
+            <colgroup>
+              <col />
+              <col style={{ width: "58px" }} />
+              <col style={{ width: "40px" }} />
+              <col style={{ width: "92px" }} />
+              <col style={{ width: "58px" }} />
+              <col style={{ width: "96px" }} />
+            </colgroup>
             <thead>
               <tr className="border-b-2 border-slate-800 text-slate-500 uppercase text-[10px] tracking-wide">
-                <th className="text-left py-1.5">Désignation</th>
-                <th className="text-left py-1.5">Unité</th>
-                <th className="text-right py-1.5">Qté</th>
-                <th className="text-right py-1.5">PU HT</th>
-                <th className="text-right py-1.5">Remise</th>
-                <th className="text-right py-1.5">Total HT</th>
+                <th className="text-left py-1.5 pr-3">Désignation</th>
+                <th className="text-left py-1.5 px-2">Unité</th>
+                <th className="text-right py-1.5 px-2">Qté</th>
+                <th className="text-right py-1.5 px-2">PU HT</th>
+                <th className="text-right py-1.5 px-2">Remise</th>
+                <th className="text-right py-1.5 pl-2">Total HT</th>
               </tr>
             </thead>
             <tbody>
@@ -3183,13 +3191,13 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
                 const ht = computeLineHT(l);
                 return (
                   <React.Fragment key={l.id}>
-                  <tr className="border-b border-slate-100">
-                    <td className="py-1.5 font-medium">{l.designation}</td>
-                    <td className="py-1.5">{l.unite}</td>
-                    <td className="py-1.5 text-right">{l.qte}</td>
-                    <td className="py-1.5 text-right">{money(Number(l.puHT))}</td>
-                    <td className="py-1.5 text-right">{l.remise ? `${l.remise}%` : "—"}</td>
-                    <td className="py-1.5 text-right font-medium">{money(ht)}</td>
+                  <tr className="border-b border-slate-100 align-top">
+                    <td className="py-1.5 pr-3 font-medium">{l.designation}</td>
+                    <td className="py-1.5 px-2">{l.unite}</td>
+                    <td className="py-1.5 px-2 text-right">{l.qte}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap">{money(Number(l.puHT))}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap">{l.remise ? `${l.remise}%` : "—"}</td>
+                    <td className="py-1.5 pl-2 text-right font-medium whitespace-nowrap">{money(ht)}</td>
                   </tr>
                   </React.Fragment>
                 );
