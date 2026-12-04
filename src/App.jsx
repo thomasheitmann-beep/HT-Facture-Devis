@@ -175,6 +175,7 @@ const DEFAULT_SETTINGS = {
   deplacementAdresseDepart: "15 route de Rauwiller, 57635 Lixheim",
   deplacementTarifKm: 0.75,
   deplacementForfaitNuit: 150,
+  deplacementTarifPeageKm: 0.09,
   orsApiKey: "",
   tribunal: "Tribunal compétent du ressort du siège de HT Maintenance",
   dureeGarantie: "3 mois sauf conditions particulières",
@@ -2563,7 +2564,7 @@ function Btn({ variant = "primary", className = "", ...props }) {
 /* ---------------------------------------------------------------------- */
 
 // Distance routière aller simple (km) entre deux adresses via OpenRouteService.
-async function distanceRoutiereKm(depart, arrivee, cle) {
+async function distanceRoutiereKm(depart, arrivee, cle, eviterPeages = false) {
   // Adresses actuelles du service HeiGIT d'abord, anciennes adresses en secours.
   const appel = async (urls, params) => {
     let derniere = null;
@@ -2585,16 +2586,38 @@ async function distanceRoutiereKm(depart, arrivee, cle) {
     );
     const c = j.features && j.features[0] && j.features[0].geometry.coordinates;
     if (!c) throw new Error(`adresse introuvable : ${txt}`);
-    return c.join(",");
+    return c;
   };
   const [a, b] = await Promise.all([geo(depart), geo(arrivee)]);
+
+  // 1) Itinéraire détaillé (part d'autoroute à péage) ; 2) à défaut, distance seule.
+  const bases = ["https://api.heigit.org/openrouteservice", "https://api.openrouteservice.org"];
+  for (const base of bases) {
+    try {
+      const body = { coordinates: [a, b], extra_info: ["tollways"] };
+      if (eviterPeages) body.options = { avoid_features: ["tollways"] };
+      const r = await fetch(`${base}/v2/directions/driving-car/geojson?api_key=${encodeURIComponent(cle)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const pr = j.features && j.features[0] && j.features[0].properties;
+      const m = pr && pr.summary && pr.summary.distance;
+      if (!Number.isFinite(m)) continue;
+      const sum = (pr.extras && pr.extras.tollways && pr.extras.tollways.summary) || [];
+      const peage = sum.filter((x) => x.value === 1).reduce((t, x) => t + (Number(x.distance) || 0), 0);
+      return { km: Math.round(m / 100) / 10, kmPeage: Math.round(peage / 100) / 10, detail: true };
+    } catch (e) { /* on tente l'adresse suivante puis la distance seule */ }
+  }
   const j = await appel(
     ["https://api.heigit.org/openrouteservice/v2/directions/driving-car", "https://api.openrouteservice.org/v2/directions/driving-car"],
-    `start=${a}&end=${b}`
+    `start=${a.join(",")}&end=${b.join(",")}`
   );
   const m = j.features && j.features[0] && j.features[0].properties.summary.distance;
   if (!Number.isFinite(m)) throw new Error("distance non fournie");
-  return Math.round(m / 100) / 10;
+  return { km: Math.round(m / 100) / 10, kmPeage: null, detail: false };
 }
 
 // Forfait déplacement : kilomètres (aller-retour × jours, ou un seul aller-retour
@@ -2624,7 +2647,12 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = (patch) => setD({ ...d, ...patch });
-  const res = calcForfaitDeplacement(d, settings);
+  const tarifPeage = Number(settings.deplacementTarifPeageKm ?? 0.09) || 0;
+  const multTrajets = d.decoucher ? 1 : Math.max(1, Number(d.jours) || 1);
+  const peagesAuto = d.kmPeage != null && d.kmPeage !== "" ? Math.round(Number(d.kmPeage) * 2 * multTrajets * tarifPeage * 100) / 100 : null;
+  const peagesEff = d.peagesManuel || peagesAuto == null ? d.peages : peagesAuto;
+  const dEff = { ...d, peages: peagesEff };
+  const res = calcForfaitDeplacement(dEff, settings);
   const depart = settings.deplacementAdresseDepart || "";
 
   const calculerKm = async () => {
@@ -2633,7 +2661,9 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
     if (!d.destination || !depart) { setErr("Renseignez l'adresse de destination (et l'adresse de départ dans les paramètres)."); return; }
     setBusy(true);
     try {
-      set({ kmAller: await distanceRoutiereKm(depart, d.destination, settings.orsApiKey) });
+      const r = await distanceRoutiereKm(depart, d.destination, settings.orsApiKey, !!d.eviterPeages);
+      setD({ ...d, kmAller: r.km, kmPeage: r.kmPeage, peagesManuel: false });
+      if (!r.detail) setErr("Kilomètres calculés ; la part d'autoroute n'a pas pu être obtenue : saisissez les péages à la main.");
     } catch (e) {
       setErr(`Calcul automatique impossible : ${e.message}. Saisissez les kilomètres à la main.`);
     }
@@ -2655,7 +2685,18 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
             <Btn type="button" variant="outline" onClick={(e) => { e.preventDefault(); calculerKm(); }} disabled={busy} className="shrink-0 whitespace-nowrap">{busy ? "Calcul…" : "Calculer"}</Btn>
           </div>
         </Field>
-        <Field label="Péages (€ HT, total)" className="md:col-span-2"><TextInput type="number" value={d.peages} onChange={(e) => set({ peages: e.target.value })} className="w-full" /></Field>
+        <Field label="Péages (€ HT, total)" className="md:col-span-2">
+          <TextInput type="number" value={peagesEff ?? ""} onChange={(e) => set({ peages: e.target.value, peagesManuel: true })} className="w-full" />
+          <span className="text-xs text-slate-500">
+            {peagesAuto != null && !d.peagesManuel
+              ? `Estimation : ${d.kmPeage} km d'autoroute à péage × 2 × ${multTrajets > 1 ? multTrajets + " jours × " : ""}${String(tarifPeage).replace(".", ",")} €/km`
+              : d.peagesManuel ? "Saisi à la main" : "Cliquez sur « Calculer » pour une estimation, ou saisissez le montant"}
+          </span>
+        </Field>
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer md:col-span-2">
+          <input type="checkbox" checked={!!d.eviterPeages} onChange={(e) => set({ eviterPeages: e.target.checked })} className="rounded border-slate-300" />
+          Éviter les péages au calcul de l'itinéraire
+        </label>
         <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer md:col-span-2 md:pt-5">
           <input type="checkbox" checked={!!d.decoucher} onChange={(e) => set({ decoucher: e.target.checked })} className="rounded border-slate-300" />
           Découcher (un aller, séjour sur place, un retour)
@@ -2669,7 +2710,7 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
       {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
       <div className="flex items-center justify-between gap-2 flex-wrap mt-3">
         <div className="text-sm text-slate-600">{res.designation.replace("Forfait déplacement", "Détail")} = <b>{money(res.total)}</b></div>
-        <Btn variant="primary" onClick={() => onApply(d, res)} disabled={!(Number(d.kmAller) > 0)}>
+        <Btn variant="primary" onClick={() => onApply(dEff, res)} disabled={!(Number(d.kmAller) > 0)}>
           <Check size={15} /> {initial ? "Mettre à jour la ligne" : "Insérer la ligne"}
         </Btn>
       </div>
@@ -6337,6 +6378,7 @@ function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, o
         <Field label="Adresse de départ" className="sm:col-span-2"><TextInput value={form.deplacementAdresseDepart ?? ""} onChange={set("deplacementAdresseDepart")} /></Field>
         <Field label="Tarif au kilomètre (€ HT)"><TextInput type="number" step="0.01" value={form.deplacementTarifKm ?? 0.75} onChange={set("deplacementTarifKm")} /></Field>
         <Field label="Forfait découcher (€ HT par nuit)"><TextInput type="number" step="1" value={form.deplacementForfaitNuit ?? 150} onChange={set("deplacementForfaitNuit")} /></Field>
+        <Field label="Péages : tarif moyen par km d'autoroute (€ HT, à ajuster sur un trajet connu)" className="sm:col-span-2"><TextInput type="number" step="0.01" value={form.deplacementTarifPeageKm ?? 0.09} onChange={set("deplacementTarifPeageKm")} /></Field>
         <Field label="Clé OpenRouteService (calcul automatique des kilomètres — facultatif)" className="sm:col-span-2"><TextInput value={form.orsApiKey ?? ""} onChange={set("orsApiKey")} placeholder="Clé gratuite à créer sur openrouteservice.org — sans clé, saisissez les kilomètres à la main" /></Field>
       </div>
 
@@ -6875,7 +6917,7 @@ export default function App() {
         setContactsError(String((e && e.message) || e));
       }
 
-      setSettings({ ...DEFAULT_SETTINGS, ...(s || {}), deplacementAdresseDepart: (s && s.deplacementAdresseDepart) || DEFAULT_SETTINGS.deplacementAdresseDepart, deplacementTarifKm: (s && s.deplacementTarifKm) || DEFAULT_SETTINGS.deplacementTarifKm, deplacementForfaitNuit: (s && s.deplacementForfaitNuit) || DEFAULT_SETTINGS.deplacementForfaitNuit });
+      setSettings({ ...DEFAULT_SETTINGS, ...(s || {}), deplacementAdresseDepart: (s && s.deplacementAdresseDepart) || DEFAULT_SETTINGS.deplacementAdresseDepart, deplacementTarifKm: (s && s.deplacementTarifKm) || DEFAULT_SETTINGS.deplacementTarifKm, deplacementForfaitNuit: (s && s.deplacementForfaitNuit) || DEFAULT_SETTINGS.deplacementForfaitNuit, deplacementTarifPeageKm: (s && s.deplacementTarifPeageKm) || DEFAULT_SETTINGS.deplacementTarifPeageKm });
       setClients(sharedClients);
       setCatalog(cat);
       setDevisList(d);
