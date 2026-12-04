@@ -2649,14 +2649,14 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
       <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
         <Field label="Départ" className="md:col-span-2"><TextInput value={depart} readOnly className="bg-slate-100" /></Field>
         <Field label="Destination (site, sinon client)" className="md:col-span-2"><TextInput value={d.destination} onChange={(e) => set({ destination: e.target.value })} /></Field>
-        <Field label="Distance aller simple (km)">
-          <div className="flex gap-2">
-            <TextInput type="number" value={d.kmAller} onChange={(e) => set({ kmAller: e.target.value })} />
-            <Btn variant="outline" onClick={calculerKm} disabled={busy}>{busy ? "…" : "Calculer"}</Btn>
+        <Field label="Distance aller simple (km)" className="md:col-span-2">
+          <div className="flex gap-2 items-stretch">
+            <TextInput type="number" value={d.kmAller} onChange={(e) => set({ kmAller: e.target.value })} className="flex-1 min-w-0 w-full" />
+            <Btn type="button" variant="outline" onClick={(e) => { e.preventDefault(); calculerKm(); }} disabled={busy} className="shrink-0 whitespace-nowrap">{busy ? "Calcul…" : "Calculer"}</Btn>
           </div>
         </Field>
-        <Field label="Péages (€ HT, total)"><TextInput type="number" value={d.peages} onChange={(e) => set({ peages: e.target.value })} /></Field>
-        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer md:col-span-2 pt-5">
+        <Field label="Péages (€ HT, total)" className="md:col-span-2"><TextInput type="number" value={d.peages} onChange={(e) => set({ peages: e.target.value })} className="w-full" /></Field>
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer md:col-span-2 md:pt-5">
           <input type="checkbox" checked={!!d.decoucher} onChange={(e) => set({ decoucher: e.target.checked })} className="rounded border-slate-300" />
           Découcher (un aller, séjour sur place, un retour)
         </label>
