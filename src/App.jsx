@@ -172,6 +172,10 @@ const DEFAULT_SETTINGS = {
   tauxPenalites: "Taux BCE + 10 points",
   escompte: "Aucun escompte",
   indemniteRecouvrement: 40,
+  deplacementAdresseDepart: "15 route de Rauwiller, 57635 Lixheim",
+  deplacementTarifKm: 0.75,
+  deplacementForfaitNuit: 150,
+  orsApiKey: "",
   tribunal: "Tribunal compétent du ressort du siège de HT Maintenance",
   dureeGarantie: "3 mois sauf conditions particulières",
   versionCGV: "V4",
@@ -2558,7 +2562,107 @@ function Btn({ variant = "primary", className = "", ...props }) {
 /* Lines editor (shared by devis & facture forms)                         */
 /* ---------------------------------------------------------------------- */
 
-function LinesEditor({ lignes, setLignes, catalog }) {
+// Distance routière aller simple (km) entre deux adresses via OpenRouteService.
+async function distanceRoutiereKm(depart, arrivee, cle) {
+  const geo = async (txt) => {
+    const r = await fetch(`https://api.openrouteservice.org/geocode/search?api_key=${encodeURIComponent(cle)}&size=1&text=${encodeURIComponent(txt)}`);
+    if (!r.ok) throw new Error(`Recherche d'adresse refusée (${r.status})`);
+    const j = await r.json();
+    const c = j.features && j.features[0] && j.features[0].geometry.coordinates;
+    if (!c) throw new Error(`Adresse introuvable : ${txt}`);
+    return c.join(",");
+  };
+  const [a, b] = await Promise.all([geo(depart), geo(arrivee)]);
+  const r = await fetch(`https://api.openrouteservice.org/v2/directions/driving-car?api_key=${encodeURIComponent(cle)}&start=${a}&end=${b}`);
+  if (!r.ok) throw new Error(`Calcul d'itinéraire refusé (${r.status})`);
+  const j = await r.json();
+  const m = j.features && j.features[0] && j.features[0].properties.summary.distance;
+  if (!Number.isFinite(m)) throw new Error("Distance non fournie");
+  return Math.round(m / 100) / 10;
+}
+
+// Forfait déplacement : kilomètres (aller-retour × jours, ou un seul aller-retour
+// en cas de découcher) × tarif réglé, plus péages saisis, plus forfait par nuit.
+function calcForfaitDeplacement(d, settings) {
+  const tarif = Number(settings.deplacementTarifKm ?? 0.75) || 0;
+  const nuit = Number(settings.deplacementForfaitNuit ?? 150) || 0;
+  const aller = Number(d.kmAller) || 0;
+  const jours = Math.max(1, Number(d.jours) || 1);
+  const nuits = d.decoucher ? Math.max(0, Number(d.nuits) || 0) : 0;
+  const kmTotal = d.decoucher ? aller * 2 : aller * 2 * jours;
+  const peages = Number(d.peages) || 0;
+  const total = Math.round((kmTotal * tarif + peages + nuits * nuit) * 100) / 100;
+  const fr = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+  const parts = [`${fr(kmTotal)} km × ${fr(tarif)} €`];
+  if (peages) parts.push(`péages ${fr(peages)} €`);
+  if (nuits) parts.push(`${nuits} nuit${nuits > 1 ? "s" : ""} × ${fr(nuit)} €`);
+  const trajet = d.decoucher ? "aller, séjour sur place puis retour" : jours > 1 ? `aller-retour × ${jours} jours` : "aller-retour";
+  const designation = `Forfait déplacement${d.destination ? " — " + d.destination : ""} (${trajet}) : ${parts.join(" + ")}`;
+  return { kmTotal, tarif, peages, nuits, total, designation };
+}
+
+function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onClose }) {
+  const [d, setD] = useState(
+    initial || { destination: destination || "", kmAller: "", decoucher: false, jours: 1, nuits: 1, peages: "" }
+  );
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const set = (patch) => setD({ ...d, ...patch });
+  const res = calcForfaitDeplacement(d, settings);
+  const depart = settings.deplacementAdresseDepart || "";
+
+  const calculerKm = async () => {
+    setErr("");
+    if (!settings.orsApiKey) { setErr("Aucune clé OpenRouteService dans les paramètres : saisissez les kilomètres à la main."); return; }
+    if (!d.destination || !depart) { setErr("Renseignez l'adresse de destination (et l'adresse de départ dans les paramètres)."); return; }
+    setBusy(true);
+    try {
+      set({ kmAller: await distanceRoutiereKm(depart, d.destination, settings.orsApiKey) });
+    } catch (e) {
+      setErr(`Calcul automatique impossible : ${e.message}. Saisissez les kilomètres à la main.`);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="border-t border-slate-200 bg-amber-50/40 px-3 py-3">
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-sm font-medium text-slate-700">Forfait déplacement</div>
+        <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1" title="Fermer"><X size={14} /></button>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <Field label="Départ" className="md:col-span-2"><TextInput value={depart} readOnly className="bg-slate-100" /></Field>
+        <Field label="Destination (site, sinon client)" className="md:col-span-2"><TextInput value={d.destination} onChange={(e) => set({ destination: e.target.value })} /></Field>
+        <Field label="Distance aller simple (km)">
+          <div className="flex gap-2">
+            <TextInput type="number" value={d.kmAller} onChange={(e) => set({ kmAller: e.target.value })} />
+            <Btn variant="outline" onClick={calculerKm} disabled={busy}>{busy ? "…" : "Calculer"}</Btn>
+          </div>
+        </Field>
+        <Field label="Péages (€ HT, total)"><TextInput type="number" value={d.peages} onChange={(e) => set({ peages: e.target.value })} /></Field>
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer md:col-span-2 pt-5">
+          <input type="checkbox" checked={!!d.decoucher} onChange={(e) => set({ decoucher: e.target.checked })} className="rounded border-slate-300" />
+          Découcher (un aller, séjour sur place, un retour)
+        </label>
+        {d.decoucher ? (
+          <Field label="Nombre de nuits"><TextInput type="number" value={d.nuits} onChange={(e) => set({ nuits: e.target.value })} /></Field>
+        ) : (
+          <Field label="Nombre de jours (aller-retour chaque jour)"><TextInput type="number" value={d.jours} onChange={(e) => set({ jours: e.target.value })} /></Field>
+        )}
+      </div>
+      {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
+      <div className="flex items-center justify-between gap-2 flex-wrap mt-3">
+        <div className="text-sm text-slate-600">{res.designation.replace("Forfait déplacement", "Détail")} = <b>{money(res.total)}</b></div>
+        <Btn variant="primary" onClick={() => onApply(d, res)} disabled={!(Number(d.kmAller) > 0)}>
+          <Check size={15} /> {initial ? "Mettre à jour la ligne" : "Insérer la ligne"}
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+function LinesEditor({ lignes, setLignes, catalog, travel }) {
+  const [travelOpen, setTravelOpen] = useState(null); // null | "new" | id de ligne
   const update = (id, patch) =>
     setLignes(lignes.map((l) => (l.id === id ? { ...l, ...patch } : l)));
 
@@ -2569,6 +2673,13 @@ function LinesEditor({ lignes, setLignes, catalog }) {
       ...lignes,
       { id: uid(), ref: "", designation: "", unite: "", qte: 1, puHT: 0, remise: 0 },
     ]);
+
+  const applyTravel = (data, res) => {
+    const patch = { ref: "", designation: res.designation, unite: "Forfait", qte: 1, puHT: res.total, remise: 0, deplacement: data };
+    if (travelOpen && travelOpen !== "new") update(travelOpen, patch);
+    else setLignes([...lignes, { id: uid(), ...patch }]);
+    setTravelOpen(null);
+  };
 
   const applyCatalog = (id, ref) => {
     const item = catalog.find((c) => c.ref === ref);
@@ -2659,6 +2770,9 @@ function LinesEditor({ lignes, setLignes, catalog }) {
                     {money(ht)}
                   </td>
                   <td className="px-1">
+                    {l.deplacement && travel && (
+                      <button onClick={() => setTravelOpen(l.id)} className="text-slate-400 hover:text-amber-600 p-1" title="Modifier le forfait déplacement"><Pencil size={14} /></button>
+                    )}
                     <button onClick={() => remove(l.id)} className="text-slate-400 hover:text-red-600 p-1">
                       <Trash2 size={15} />
                     </button>
@@ -2694,10 +2808,25 @@ function LinesEditor({ lignes, setLignes, catalog }) {
           </tbody>
         </table>
       </div>
-      <div className="bg-slate-50 px-3 py-2">
+      {travel && travelOpen && (
+        <ForfaitDeplacementPanel
+          key={travelOpen}
+          initial={travelOpen !== "new" ? (lignes.find((x) => x.id === travelOpen) || {}).deplacement : null}
+          settings={travel.settings}
+          destination={travel.destination}
+          onApply={applyTravel}
+          onClose={() => setTravelOpen(null)}
+        />
+      )}
+      <div className="bg-slate-50 px-3 py-2 flex flex-wrap gap-2">
         <Btn variant="outline" onClick={add}>
           <Plus size={15} /> Ajouter une ligne
         </Btn>
+        {travel && (
+          <Btn variant="outline" onClick={() => setTravelOpen("new")}>
+            <Truck size={15} /> Forfait déplacement
+          </Btn>
+        )}
       </div>
     </div>
   );
@@ -3508,6 +3637,14 @@ function migrateAdresses(d, clients) {
   return { ...d, adresses: a };
 }
 
+// Adresse de destination d'un déplacement : site d'intervention s'il est utilisé, sinon client.
+function destinationDeplacement(doc, clients) {
+  const d = migrateAdresses(doc, clients);
+  const cl = (clients || []).find((x) => x.id === doc.clientId);
+  const r = resolveAddr(d && d.adresses && d.adresses.site, cl, clients) || resolveAddr({ mode: "client" }, cl, clients);
+  return r ? [r.adresse, [r.cp, r.ville].filter(Boolean).join(" "), r.pays || "France"].filter(Boolean).join(", ") : "";
+}
+
 function resolveAddr(a, party, clients) {
   if (!a || !a.mode || a.mode === "none") return null;
   const fromEntity = (e) => e ? { raisonSociale: e.societe || e.raisonSociale || "", adresse: e.adresse || "", cp: e.cp || "", ville: e.ville || "", pays: e.pays || "" } : null;
@@ -3882,7 +4019,7 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
         )}
       </div>
 
-      <LinesEditor lignes={doc.lignes} setLignes={(l) => setDoc({ ...doc, lignes: l })} catalog={catalog} />
+      <LinesEditor lignes={doc.lignes} setLignes={(l) => setDoc({ ...doc, lignes: l })} catalog={catalog} travel={{ settings, destination: destinationDeplacement(doc, clients) }} />
 
       <div className="border border-slate-200 rounded-xl p-4 mt-4 bg-slate-50">
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -4180,7 +4317,7 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
         </div>
       )}
 
-      <LinesEditor lignes={doc.lignes} setLignes={(l) => setDoc({ ...doc, lignes: l })} catalog={catalog} />
+      <LinesEditor lignes={doc.lignes} setLignes={(l) => setDoc({ ...doc, lignes: l })} catalog={catalog} travel={{ settings, destination: destinationDeplacement(doc, clients) }} />
 
       <div className="flex justify-end mt-4">
         <div className="w-full md:w-64 bg-slate-50 rounded-lg p-4 text-sm space-y-1.5">
@@ -6171,6 +6308,14 @@ function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, o
         <Field label="Taux de TVA par défaut (ex. 0.2)"><TextInput type="number" step="0.01" value={form.tauxTVA} onChange={set("tauxTVA")} /></Field>
       </div>
 
+      <h3 className="font-semibold text-slate-800 mb-4">Frais de déplacement</h3>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <Field label="Adresse de départ" className="sm:col-span-2"><TextInput value={form.deplacementAdresseDepart ?? ""} onChange={set("deplacementAdresseDepart")} /></Field>
+        <Field label="Tarif au kilomètre (€ HT)"><TextInput type="number" step="0.01" value={form.deplacementTarifKm ?? 0.75} onChange={set("deplacementTarifKm")} /></Field>
+        <Field label="Forfait découcher (€ HT par nuit)"><TextInput type="number" step="1" value={form.deplacementForfaitNuit ?? 150} onChange={set("deplacementForfaitNuit")} /></Field>
+        <Field label="Clé OpenRouteService (calcul automatique des kilomètres — facultatif)" className="sm:col-span-2"><TextInput value={form.orsApiKey ?? ""} onChange={set("orsApiKey")} placeholder="Clé gratuite à créer sur openrouteservice.org — sans clé, saisissez les kilomètres à la main" /></Field>
+      </div>
+
       <h3 className="font-semibold text-slate-800 mb-4">Logo</h3>
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center gap-4 mb-6">
         {form.logoDataUrl ? (
@@ -6706,7 +6851,7 @@ export default function App() {
         setContactsError(String((e && e.message) || e));
       }
 
-      setSettings(s);
+      setSettings({ ...DEFAULT_SETTINGS, ...(s || {}), deplacementAdresseDepart: (s && s.deplacementAdresseDepart) || DEFAULT_SETTINGS.deplacementAdresseDepart, deplacementTarifKm: (s && s.deplacementTarifKm) || DEFAULT_SETTINGS.deplacementTarifKm, deplacementForfaitNuit: (s && s.deplacementForfaitNuit) || DEFAULT_SETTINGS.deplacementForfaitNuit });
       setClients(sharedClients);
       setCatalog(cat);
       setDevisList(d);
