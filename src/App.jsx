@@ -2564,20 +2564,31 @@ function Btn({ variant = "primary", className = "", ...props }) {
 
 // Distance routière aller simple (km) entre deux adresses via OpenRouteService.
 async function distanceRoutiereKm(depart, arrivee, cle) {
+  // Adresse actuelle d'abord (api.heigit.org), ancienne adresse en secours.
+  const BASES = ["https://api.heigit.org/openrouteservice", "https://api.openrouteservice.org"];
+  const appel = async (chemin) => {
+    let derniere = null;
+    for (const base of BASES) {
+      try {
+        const r = await fetch(`${base}${chemin}${chemin.includes("?") ? "&" : "?"}api_key=${encodeURIComponent(cle)}`);
+        if (r.ok) return await r.json();
+        derniere = new Error(`refusé par le service (code ${r.status})`);
+      } catch (e) {
+        derniere = new Error(`service injoignable (${e.message})`);
+      }
+    }
+    throw derniere;
+  };
   const geo = async (txt) => {
-    const r = await fetch(`https://api.openrouteservice.org/geocode/search?api_key=${encodeURIComponent(cle)}&size=1&text=${encodeURIComponent(txt)}`);
-    if (!r.ok) throw new Error(`Recherche d'adresse refusée (${r.status})`);
-    const j = await r.json();
+    const j = await appel(`/geocode/search?size=1&text=${encodeURIComponent(txt)}`);
     const c = j.features && j.features[0] && j.features[0].geometry.coordinates;
-    if (!c) throw new Error(`Adresse introuvable : ${txt}`);
+    if (!c) throw new Error(`adresse introuvable : ${txt}`);
     return c.join(",");
   };
   const [a, b] = await Promise.all([geo(depart), geo(arrivee)]);
-  const r = await fetch(`https://api.openrouteservice.org/v2/directions/driving-car?api_key=${encodeURIComponent(cle)}&start=${a}&end=${b}`);
-  if (!r.ok) throw new Error(`Calcul d'itinéraire refusé (${r.status})`);
-  const j = await r.json();
+  const j = await appel(`/v2/directions/driving-car?start=${a}&end=${b}`);
   const m = j.features && j.features[0] && j.features[0].properties.summary.distance;
-  if (!Number.isFinite(m)) throw new Error("Distance non fournie");
+  if (!Number.isFinite(m)) throw new Error("distance non fournie");
   return Math.round(m / 100) / 10;
 }
 
