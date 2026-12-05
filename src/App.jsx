@@ -2649,7 +2649,7 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
   const set = (patch) => setD({ ...d, ...patch });
   const tarifPeage = Number(settings.deplacementTarifPeageKm ?? 0.09) || 0;
   const multTrajets = d.decoucher ? 1 : Math.max(1, Number(d.jours) || 1);
-  const peagesAuto = d.kmPeage != null && d.kmPeage !== "" ? Math.round(Number(d.kmPeage) * 2 * multTrajets * tarifPeage * 100) / 100 : null;
+  const peagesAuto = d.kmPeage != null && d.kmPeage !== "" ? Math.ceil(Math.round(Number(d.kmPeage) * 2 * multTrajets * tarifPeage * 1000) / 100 - 1e-9) / 10 : null;
   const peagesEff = d.peagesManuel || peagesAuto == null ? d.peages : peagesAuto;
   const dEff = { ...d, peages: peagesEff };
   const res = calcForfaitDeplacement(dEff, settings);
@@ -2689,7 +2689,7 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
           <TextInput type="number" value={peagesEff ?? ""} onChange={(e) => set({ peages: e.target.value, peagesManuel: true })} className="w-full" />
           <span className="text-xs text-slate-500">
             {peagesAuto != null && !d.peagesManuel
-              ? `Estimation : ${d.kmPeage} km d'autoroute à péage × 2 × ${multTrajets > 1 ? multTrajets + " jours × " : ""}${String(tarifPeage).replace(".", ",")} €/km`
+              ? `Estimation : ${d.kmPeage} km d'autoroute à péage × 2 × ${multTrajets > 1 ? multTrajets + " jours × " : ""}${String(tarifPeage).replace(".", ",")} €/km, arrondi aux 10 centimes supérieurs`
               : d.peagesManuel ? "Saisi à la main" : "Cliquez sur « Calculer » pour une estimation, ou saisissez le montant"}
           </span>
         </Field>
