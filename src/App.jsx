@@ -301,7 +301,7 @@ function buildSyntheseDevis(doc) {
   const postesDetail = postes.map((p) => ({
     titre: p.designation,
     texte: `Ce poste comprend : ${p.sousLignes
-      .map((sl) => `${fullFrench(sl.designation)} (quantité : ${sl.qte})`)
+      .map((sl) => `${fullFrench(sl.designation)} (quantité : ${sl.qte}${sl.niveau && NIVEAU_TEXTE[sl.niveau] ? ` ; ${NIVEAU_TEXTE[sl.niveau]}` : ""})`)
       .join(" ; ")}.`,
   }));
   const prestationsDetail = prestations.map((l) => {
@@ -327,6 +327,19 @@ function parseNiveauFlags(str) {
   if (has3_4) return { niveau12: false, niveau34: true };
   return { niveau12: true, niveau34: true };
 }
+
+// Code de niveau d'un équipement du chiffrage : "14", "12", "34", ou "" si non renseigné.
+function niveauCode(str) {
+  const t = (str || "").trim();
+  if (!t || t === "—" || t === "-") return "";
+  const f = parseNiveauFlags(t);
+  return f.niveau12 && f.niveau34 ? "14" : f.niveau12 ? "12" : "34";
+}
+const NIVEAU_TEXTE = {
+  "14": "niveaux de maintenance 1 à 4",
+  "12": "niveaux de maintenance 1 et 2 (entretien courant)",
+  "34": "niveaux de maintenance 3 et 4 (contrôles spécialisés)",
+};
 
 // Extrait les données d'un chiffrage HT/BT électrique (tableau avec colonnes
 // "Désignation"/"Poste"/"Famille"/"Niveau"/"Qté"/"Montant HT", récapitulatif
@@ -414,7 +427,7 @@ function extractHTChiffrage(htmlDoc) {
       designation: poste,
       qte: 1,
       puHT: brut * ratio,
-      sousLignes: items.map((it) => ({ designation: fullFrench(it.designation), qte: it.qte, domaine: chiffrageDomaine(it.familleBrute) })),
+      sousLignes: items.map((it) => ({ designation: fullFrench(it.designation), qte: it.qte, domaine: chiffrageDomaine(it.familleBrute), niveau: niveauCode(it.niveau) })),
     };
   });
 
@@ -2869,6 +2882,9 @@ function LinesEditor({ lignes, setLignes, catalog, travel }) {
                             <span>{fullFrench(sl.designation)} (×{sl.qte})</span>
                             {sl.domaine && (
                               <span className="inline-block px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-medium">{sl.domaine}</span>
+                            )}
+                            {sl.niveau && (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-medium">Niveau {sl.niveau === "14" ? "1-4" : sl.niveau === "12" ? "1-2" : "3-4"}</span>
                             )}
                           </div>
                         ))}
