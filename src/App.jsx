@@ -306,7 +306,8 @@ function buildSyntheseDevis(doc) {
   }));
   const prestationsDetail = prestations.map((l) => {
     const qte = Number(l.qte);
-    return `${l.designation}${qte > 0 ? ` (quantité : ${qte}${l.unite ? ` ${l.unite}` : ""})` : ""}`;
+    const nom = l.deplacement ? l.designation.replace(/\)\s*:\s.*$/, ")") : l.designation;
+    return `${nom}${qte > 0 ? ` (quantité : ${qte}${l.unite ? ` ${l.unite}` : ""})` : ""}`;
   });
   return { intro, postesDetail, prestationsDetail };
 }
@@ -2647,8 +2648,10 @@ function calcForfaitDeplacement(d, settings) {
   if (peages) parts.push(`péages ${fr(peages)} €`);
   if (nuits) parts.push(`${nuits} nuit${nuits > 1 ? "s" : ""} × ${fr(nuit)} €`);
   const trajet = d.decoucher ? "aller, séjour sur place puis retour" : jours > 1 ? `aller-retour × ${jours} jours` : "aller-retour";
-  const designation = `Forfait déplacement${d.destination ? " — " + d.destination : ""} (${trajet}) : ${parts.join(" + ")}`;
-  return { kmTotal, tarif: tarif2, peages, nuits, total, designation };
+  // Texte imprimé : sans le détail du calcul (visible seulement dans l'application).
+  const designation = `Forfait déplacement${d.destination ? " — " + d.destination : ""} (${trajet})`;
+  const detail = parts.join(" + ");
+  return { kmTotal, tarif: tarif2, peages, nuits, total, designation, detail };
 }
 
 function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onClose }) {
@@ -2720,7 +2723,7 @@ function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onCl
       </div>
       {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
       <div className="flex items-center justify-between gap-2 flex-wrap mt-3">
-        <div className="text-sm text-slate-600">{res.designation.replace("Forfait déplacement", "Détail")} = <b>{money(res.total)}</b></div>
+        <div className="text-sm text-slate-600">Détail : {res.detail} = <b>{money(res.total)}</b></div>
         <Btn variant="primary" onClick={() => onApply(dEff, res)} disabled={!(Number(d.kmAller) > 0)}>
           <Check size={15} /> {initial ? "Mettre à jour la ligne" : "Insérer la ligne"}
         </Btn>
@@ -2846,6 +2849,16 @@ function LinesEditor({ lignes, setLignes, catalog, travel }) {
                     </button>
                   </td>
                 </tr>
+                {l.deplacement && travel && (
+                  <tr className="bg-slate-50">
+                    <td colSpan={8} className="px-3 pb-2 pt-0.5">
+                      <div className="pl-4 text-xs text-slate-500 border-l-2 border-amber-300">
+                        <span className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Détail du calcul (non imprimé) : </span>
+                        {calcForfaitDeplacement(l.deplacement, travel.settings).detail}
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {l.sousLignes && l.sousLignes.length > 0 && (
                   <tr className="bg-slate-50">
                     <td colSpan={8} className="px-3 pb-2 pt-0.5">
@@ -3244,7 +3257,7 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
                 return (
                   <React.Fragment key={l.id}>
                   <tr className="border-b border-slate-100 align-top">
-                    <td className="py-1.5 pr-3 font-medium">{l.designation}</td>
+                    <td className="py-1.5 pr-3 font-medium">{l.deplacement ? l.designation.replace(/\)\s*:\s.*$/, ")") : l.designation}</td>
                     <td className="py-1.5 px-2">{l.unite}</td>
                     <td className="py-1.5 px-2 text-right">{l.qte}</td>
                     <td className="py-1.5 px-2 text-right whitespace-nowrap">{money(Number(l.puHT))}</td>
@@ -3892,6 +3905,11 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
   const handleChiffrageImport = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (/\.pages$/i.test(file.name)) {
+      alert(`"${file.name}" est un fichier Pages, que l'application ne peut pas lire directement (les tableaux et les montants risqueraient d'être mal repris).\n\nDans Pages : menu Fichier > Exporter vers > Word… puis importez le fichier .docx obtenu.`);
+      e.target.value = "";
+      return;
+    }
     setImportingChiffrage(true);
     try {
       const { kind, reference, client, totalHT, famillesChiffrage, lignes, famillesNiveaux } = await parseChiffrageDocx(file);
@@ -4106,11 +4124,14 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
               avec un prix global, et détaille chaque équipement en dessous (sans prix individuel). Coche aussi les
               familles concernées avec leurs niveaux de maintenance — la gamme à l'impression sera limitée à ces niveaux.
             </p>
+            <p className="text-xs text-amber-600 mt-1">
+              Document Pages ? Dans Pages : Fichier &gt; Exporter vers &gt; Word, puis importez le fichier .docx obtenu.
+            </p>
           </div>
           <input
             ref={chiffrageInputRef}
             type="file"
-            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            accept=".docx,.pages,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="hidden"
             onChange={handleChiffrageImport}
           />
