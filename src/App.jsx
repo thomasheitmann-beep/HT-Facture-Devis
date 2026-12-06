@@ -8,7 +8,7 @@ import { auth, db } from "./firebase.js";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
   Plus, Trash2, Pencil, Copy, ArrowRightLeft, Printer, X, Check, AlertTriangle,
-  ChevronLeft, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut
+  ChevronLeft, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator
 } from "lucide-react";
 
 /* ---------------------------------------------------------------------- */
@@ -360,7 +360,6 @@ function extractHTChiffrage(htmlDoc) {
   let client = "";
   let totalHT = 0;
   let montantAvantCoefficients = 0;
-  const famillesChiffrage = new Set();
   const lignesBrutes = [];
 
   tableRows.forEach((rows) => {
@@ -381,7 +380,6 @@ function extractHTChiffrage(htmlDoc) {
     if (designationIdx !== -1 && montantIdx !== -1) {
       rows.slice(1).forEach((r) => {
         const familleBrute = (r[familleIdx] || "").trim();
-        if (familleBrute && familleBrute !== "—") famillesChiffrage.add(familleBrute);
         lignesBrutes.push({
           designation: r[designationIdx] || "",
           poste: (posteIdx !== -1 ? r[posteIdx] : "") || "",
@@ -394,6 +392,15 @@ function extractHTChiffrage(htmlDoc) {
     }
   });
 
+  return buildHTChiffrage({ reference, client, totalHT, montantAvantCoefficients, lignesBrutes });
+}
+
+// Constructeur pur (sans lecture de fichier) : utilisé à la fois par l'import
+// d'un .docx et par la création directe depuis le module Chiffrage.
+// lignesBrutes : [{designation, poste, familleBrute, niveau (texte), qte, montantHT}]
+function buildHTChiffrage({ reference, client, totalHT, montantAvantCoefficients, lignesBrutes }) {
+  const famillesChiffrage = new Set();
+  lignesBrutes.forEach((l) => { if (l.familleBrute && l.familleBrute !== "—") famillesChiffrage.add(l.familleBrute); });
   const ratio = montantAvantCoefficients > 0 && totalHT > 0 ? totalHT / montantAvantCoefficients : 1;
 
   // Cumul, par famille (mappée), des niveaux réellement présents parmi les
@@ -490,6 +497,11 @@ function extractFireProChiffrage(htmlDoc) {
     }
   });
 
+  return buildFireProChiffrage({ reference, client, totalHT, montantAvant, locaux });
+}
+
+// Constructeur pur FirePro : locaux = [{nom, items:[{designation, prixUnitaire, qte}]}]
+function buildFireProChiffrage({ reference, client, totalHT, montantAvant, locaux }) {
   const ratio = montantAvant > 0 && totalHT > 0 ? totalHT / montantAvant : 1;
   const lignes = locaux
     .filter((loc) => loc.items.length > 0)
@@ -3877,9 +3889,25 @@ function AddressesBlock({ doc, setDoc, clients, client, keys, isDevis = false, c
   );
 }
 
-function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onCancel, onConvert, saveClients, openPreview }) {
+// Ajoute à un devis les lignes d'un chiffrage (fusionne familles et niveaux).
+function applyChiffrageToDoc(doc, { lignes, famillesChiffrage, famillesNiveaux }) {
+  const newLines = lignes.map((l) => ({
+    id: uid(), ref: "", designation: l.designation, unite: "Forfait", qte: l.qte,
+    puHT: Number(l.puHT.toFixed(2)), remise: 0,
+    sousLignes: l.sousLignes || [],
+  }));
+  const mergedFamilles = Array.from(new Set([...(doc.famillesEquipement || []), ...mapChiffrageFamilies(famillesChiffrage || [])]));
+  const mergedNiveaux = { ...(doc.famillesNiveaux || {}) };
+  Object.entries(famillesNiveaux || {}).forEach(([fam, flags]) => {
+    const cur = mergedNiveaux[fam] || { niveau12: false, niveau34: false };
+    mergedNiveaux[fam] = { niveau12: cur.niveau12 || flags.niveau12, niveau34: cur.niveau34 || flags.niveau34 };
+  });
+  return { ...doc, lignes: [...(doc.lignes || []), ...newLines], famillesEquipement: mergedFamilles, famillesNiveaux: mergedNiveaux };
+}
+
+function DevisForm({ initial, prefill, clients, catalog, devisList, settings, onSave, onCancel, onConvert, saveClients, openPreview }) {
   const [doc, setDoc] = useState(
-    initial ? migrateAdresses(initial, clients) : {
+    initial ? migrateAdresses(initial, clients) : (() => { const base = {
       id: uid(),
       numero: nextNumber(devisList, settings.numPrefixDevis || "DEV", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale),
       date: today(),
@@ -3910,7 +3938,13 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
       documentsManuel: "",
       documentsChecklist: [...DOCUMENTS_PRESETS],
       conditions: DEVIS_CONDITIONS_DEFAUT,
-    }
+    };
+    if (!prefill) return base;
+    const cl = clients.find((c) => c.id === prefill.clientId);
+    const withClient = cl ? { ...base, clientId: cl.id, adresses: applyClientDefaults(null, cl) } : base;
+    const merged = applyChiffrageToDoc(withClient, prefill);
+    return { ...merged, objet: prefill.objet || merged.objet, chiffrageRef: prefill.reference || "" };
+    })()
   );
 
   const totals = computeTotals(doc.lignes, doc.remiseGlobale, docTaux(doc, settings));
@@ -3943,20 +3977,7 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
         : `"${file.name}" lu (chiffrage FirePro ${refLabel}).\n\n${lignes.length} local/locaux détecté(s)\nTotal HT : ${money(totalHT)}\n\nAjouter ces ${lignes.length} ligne(s) au devis (détail des équipements par local, prix global par local) ?`;
       if (!confirm(confirmMsg)) return;
 
-      const newLines = lignes.map((l) => ({
-        id: uid(), ref: "", designation: l.designation, unite: "Forfait", qte: l.qte,
-        puHT: Number(l.puHT.toFixed(2)), remise: 0,
-        sousLignes: l.sousLignes || [],
-      }));
-      const currentFamilles = doc.famillesEquipement || [];
-      const mergedFamilles = Array.from(new Set([...currentFamilles, ...famillesDetectees]));
-      const currentNiveaux = doc.famillesNiveaux || {};
-      const mergedNiveaux = { ...currentNiveaux };
-      Object.entries(famillesNiveaux || {}).forEach(([fam, flags]) => {
-        const cur = mergedNiveaux[fam] || { niveau12: false, niveau34: false };
-        mergedNiveaux[fam] = { niveau12: cur.niveau12 || flags.niveau12, niveau34: cur.niveau34 || flags.niveau34 };
-      });
-      setDoc({ ...doc, lignes: [...doc.lignes, ...newLines], famillesEquipement: mergedFamilles, famillesNiveaux: mergedNiveaux });
+      setDoc(applyChiffrageToDoc(doc, { lignes, famillesChiffrage, famillesNiveaux }));
     } catch (err) {
       alert(`Impossible de lire "${file.name}". Vérifiez qu'il s'agit bien d'un fichier .docx.`);
     } finally {
@@ -4471,8 +4492,10 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
 /* Devis tab                                                              */
 /* ---------------------------------------------------------------------- */
 
-function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, settings, facturesList, saveFacturesList, openPreview, pendingAction, clearPendingAction }) {
-  const [editing, setEditing] = useState(null); // null | 'new' | devis object
+function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, settings, facturesList, saveFacturesList, openPreview, pendingAction, clearPendingAction, chiffragePrefill, clearChiffragePrefill }) {
+  const [editing, setEditing] = useState(chiffragePrefill ? "new" : null); // null | 'new' | devis object
+  const [prefill, setPrefill] = useState(chiffragePrefill || null);
+  useEffect(() => { if (chiffragePrefill) clearChiffragePrefill(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [query, setQuery] = useState("");
   const [converting, setConverting] = useState(null); // devis being converted
 
@@ -4498,6 +4521,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
     const updated = exists ? devisList.map((d) => (d.id === doc.id ? doc : d)) : [doc, ...devisList];
     saveDevisList(updated);
     setEditing(null);
+    setPrefill(null);
   };
 
   const remove = (id) => {
@@ -4552,13 +4576,14 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
     return (
       <DevisForm
         initial={editing === "new" ? null : editing}
+        prefill={editing === "new" ? prefill : null}
         clients={clients}
         saveClients={saveClients}
         catalog={catalog}
         devisList={devisList}
         settings={settings}
         onSave={handleSave}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { setEditing(null); setPrefill(null); }}
         onConvert={(d) => { setEditing(null); setConverting(d); }}
         openPreview={openPreview}
       />
@@ -4572,7 +4597,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <TextInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un devis…" className="pl-9 w-full" />
         </div>
-        <Btn variant="primary" onClick={() => setEditing("new")}><Plus size={15} /> Nouveau devis</Btn>
+        <Btn variant="primary" onClick={() => { setPrefill(null); setEditing("new"); }}><Plus size={15} /> Nouveau devis</Btn>
       </div>
 
       {converting && (
@@ -6911,6 +6936,8 @@ function GlobalSearch({ devisList, facturesList, commandesList, clients, fournis
   );
 }
 
+const ChiffrageModule = React.lazy(() => import("./Chiffrage.jsx"));
+
 const NAV = [
   { key: "accueil", label: "Tableau de bord", short: "Accueil", icon: LayoutDashboard },
   { key: "devis", label: "Devis", short: "Devis", icon: FileText },
@@ -6919,6 +6946,7 @@ const NAV = [
   { key: "clients", label: "Clients", short: "Clients", icon: Users },
   { key: "fournisseurs", label: "Fournisseurs", short: "Fourn.", icon: Truck },
   { key: "catalogue", label: "Prestations", short: "Prest.", icon: Package },
+  { key: "chiffrage", label: "Chiffrage", short: "Chiffrage", icon: Calculator },
   { key: "gamme", label: "Gamme de maintenance", short: "Gamme", icon: ClipboardCheck },
   { key: "cgv", label: "CGV", short: "CGV", icon: ScrollText },
   { key: "parametres", label: "Paramètres", short: "Réglages", icon: SettingsIcon },
@@ -6931,6 +6959,7 @@ export default function App() {
   const [contactsError, setContactsError] = useState("");
   const [tab, setTab] = useState("accueil");
   const [pendingAction, setPendingAction] = useState(null); // { tab, id, action } demandé depuis le tableau de bord
+  const [chiffragePrefill, setChiffragePrefill] = useState(null); // chiffrage envoyé vers un nouveau devis
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [clients, setClients] = useState([]);
   const [catalog, setCatalog] = useState(SEED_CATALOG);
@@ -7505,7 +7534,20 @@ export default function App() {
             facturesList={facturesList} saveFacturesList={saveFacturesList}
             openPreview={openPreview}
             pendingAction={pendingAction} clearPendingAction={() => setPendingAction(null)}
+            chiffragePrefill={chiffragePrefill} clearChiffragePrefill={() => setChiffragePrefill(null)}
           />
+        )}
+        {tab === "chiffrage" && (
+          <React.Suspense fallback={<div className="text-sm text-slate-500 p-6">Chargement du module Chiffrage…</div>}>
+            <ChiffrageModule
+              clients={clients}
+              onCreateDevis={(raw) => {
+                const data = raw.kind === "firepro" ? buildFireProChiffrage(raw) : buildHTChiffrage(raw);
+                setChiffragePrefill({ ...data, reference: raw.reference, clientId: raw.clientId || "", objet: raw.objet || "" });
+                setTab("devis");
+              }}
+            />
+          </React.Suspense>
         )}
         {tab === "factures" && (
           <FacturesTab
