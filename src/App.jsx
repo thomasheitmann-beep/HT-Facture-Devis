@@ -173,7 +173,9 @@ const DEFAULT_SETTINGS = {
   escompte: "Aucun escompte",
   indemniteRecouvrement: 40,
   deplacementAdresseDepart: "15 route de Rauwiller, 57635 Lixheim",
-  deplacementTarifKm: 0.75,
+  deplacementTarifKm: 0.8,
+  deplacementTarifKmPalier1: 0.3,
+  deplacementSeuilKm: 150,
   deplacementForfaitNuit: 150,
   deplacementTarifPeageKm: 0.09,
   orsApiKey: "",
@@ -2623,21 +2625,30 @@ async function distanceRoutiereKm(depart, arrivee, cle, eviterPeages = false) {
 // Forfait déplacement : kilomètres (aller-retour × jours, ou un seul aller-retour
 // en cas de découcher) × tarif réglé, plus péages saisis, plus forfait par nuit.
 function calcForfaitDeplacement(d, settings) {
-  const tarif = Number(settings.deplacementTarifKm ?? 0.75) || 0;
+  // Barème par aller-retour : les `seuil` premiers km au tarif 1, le reste au tarif 2.
+  const tarif2 = Number(settings.deplacementTarifKm ?? 0.8) || 0;
+  const tarif1 = Number(settings.deplacementTarifKmPalier1 ?? settings.deplacementTarifKm ?? 0.3) || 0;
+  const seuil = Number(settings.deplacementSeuilKm ?? 150) || 0;
   const nuit = Number(settings.deplacementForfaitNuit ?? 150) || 0;
   const aller = Number(d.kmAller) || 0;
   const jours = Math.max(1, Number(d.jours) || 1);
   const nuits = d.decoucher ? Math.max(0, Number(d.nuits) || 0) : 0;
-  const kmTotal = d.decoucher ? aller * 2 : aller * 2 * jours;
+  const trajets = d.decoucher ? 1 : jours;
+  const ar = aller * 2;
+  const km1 = seuil > 0 ? Math.min(ar, seuil) : ar;
+  const km2 = Math.max(0, ar - km1);
+  const coutTrajet = km1 * tarif1 + km2 * tarif2;
+  const kmTotal = ar * trajets;
   const peages = Number(d.peages) || 0;
-  const total = Math.round((kmTotal * tarif + peages + nuits * nuit) * 100) / 100;
+  const total = Math.round((coutTrajet * trajets + peages + nuits * nuit) * 100) / 100;
   const fr = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
-  const parts = [`${fr(kmTotal)} km × ${fr(tarif)} €`];
+  const detailTrajet = km2 > 0 ? `${fr(km1)} km × ${fr(tarif1)} € + ${fr(km2)} km × ${fr(tarif2)} €` : `${fr(km1)} km × ${fr(tarif1)} €`;
+  const parts = [trajets > 1 ? `${trajets} × (${detailTrajet})` : detailTrajet];
   if (peages) parts.push(`péages ${fr(peages)} €`);
   if (nuits) parts.push(`${nuits} nuit${nuits > 1 ? "s" : ""} × ${fr(nuit)} €`);
   const trajet = d.decoucher ? "aller, séjour sur place puis retour" : jours > 1 ? `aller-retour × ${jours} jours` : "aller-retour";
   const designation = `Forfait déplacement${d.destination ? " — " + d.destination : ""} (${trajet}) : ${parts.join(" + ")}`;
-  return { kmTotal, tarif, peages, nuits, total, designation };
+  return { kmTotal, tarif: tarif2, peages, nuits, total, designation };
 }
 
 function ForfaitDeplacementPanel({ initial, settings, destination, onApply, onClose }) {
@@ -6376,7 +6387,9 @@ function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, o
       <h3 className="font-semibold text-slate-800 mb-4">Frais de déplacement</h3>
       <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
         <Field label="Adresse de départ" className="sm:col-span-2"><TextInput value={form.deplacementAdresseDepart ?? ""} onChange={set("deplacementAdresseDepart")} /></Field>
-        <Field label="Tarif au kilomètre (€ HT)"><TextInput type="number" step="0.01" value={form.deplacementTarifKm ?? 0.75} onChange={set("deplacementTarifKm")} /></Field>
+        <Field label="Tarif jusqu'au seuil (€ HT / km, aller-retour dans la journée)"><TextInput type="number" step="0.01" value={form.deplacementTarifKmPalier1 ?? 0.3} onChange={set("deplacementTarifKmPalier1")} /></Field>
+        <Field label="Seuil par aller-retour (km)"><TextInput type="number" step="1" value={form.deplacementSeuilKm ?? 150} onChange={set("deplacementSeuilKm")} /></Field>
+        <Field label="Tarif au-delà du seuil (€ HT / km)"><TextInput type="number" step="0.01" value={form.deplacementTarifKm ?? 0.8} onChange={set("deplacementTarifKm")} /></Field>
         <Field label="Forfait découcher (€ HT par nuit)"><TextInput type="number" step="1" value={form.deplacementForfaitNuit ?? 150} onChange={set("deplacementForfaitNuit")} /></Field>
         <Field label="Péages : tarif moyen par km d'autoroute (€ HT, à ajuster sur un trajet connu)" className="sm:col-span-2"><TextInput type="number" step="0.01" value={form.deplacementTarifPeageKm ?? 0.09} onChange={set("deplacementTarifPeageKm")} /></Field>
         <Field label="Clé OpenRouteService (calcul automatique des kilomètres — facultatif)" className="sm:col-span-2"><TextInput value={form.orsApiKey ?? ""} onChange={set("orsApiKey")} placeholder="Clé gratuite à créer sur openrouteservice.org — sans clé, saisissez les kilomètres à la main" /></Field>
@@ -6917,7 +6930,7 @@ export default function App() {
         setContactsError(String((e && e.message) || e));
       }
 
-      setSettings({ ...DEFAULT_SETTINGS, ...(s || {}), deplacementAdresseDepart: (s && s.deplacementAdresseDepart) || DEFAULT_SETTINGS.deplacementAdresseDepart, deplacementTarifKm: (s && s.deplacementTarifKm) || DEFAULT_SETTINGS.deplacementTarifKm, deplacementForfaitNuit: (s && s.deplacementForfaitNuit) || DEFAULT_SETTINGS.deplacementForfaitNuit, deplacementTarifPeageKm: (s && s.deplacementTarifPeageKm) || DEFAULT_SETTINGS.deplacementTarifPeageKm });
+      setSettings({ ...DEFAULT_SETTINGS, ...(s || {}), deplacementAdresseDepart: (s && s.deplacementAdresseDepart) || DEFAULT_SETTINGS.deplacementAdresseDepart, deplacementTarifKm: (s && s.deplacementTarifKm) || DEFAULT_SETTINGS.deplacementTarifKm, deplacementForfaitNuit: (s && s.deplacementForfaitNuit) || DEFAULT_SETTINGS.deplacementForfaitNuit, deplacementTarifPeageKm: (s && s.deplacementTarifPeageKm) || DEFAULT_SETTINGS.deplacementTarifPeageKm, deplacementTarifKmPalier1: (s && s.deplacementTarifKmPalier1) ?? DEFAULT_SETTINGS.deplacementTarifKmPalier1, deplacementSeuilKm: (s && s.deplacementSeuilKm) ?? DEFAULT_SETTINGS.deplacementSeuilKm });
       setClients(sharedClients);
       setCatalog(cat);
       setDevisList(d);
