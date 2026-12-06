@@ -832,8 +832,8 @@ function CataloguePiecesPicker({ kind, onChoisir, onFermer }) {
   );
 }
 
-export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis }) {
-  const [tab, setTab] = useState("chiffrage");
+export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ouvrir }) {
+  const [tab, setTab] = useState(ouvrir?.kind === "firepro" ? "firepro" : "chiffrage");
 
   // Sauvegarde automatique dans le navigateur : relit ce qui a été enregistré
   // au dernier passage (une seule fois, au tout premier rendu).
@@ -954,7 +954,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis }) 
   const [zonesFirePro, setZonesFirePro] = useState(saved.zonesFirePro || devisFireProVierge().zonesFirePro);
   const [fireproCoefAjustement, setFireproCoefAjustement] = useState(saved.fireproCoefAjustement ?? 1);
   const [fireproDevisList, setFireproDevisList] = useState(saved.fireproDevisList || []);
-  const [currentFireproDevisId, setCurrentFireproDevisId] = useState(saved.currentFireproDevisId || null);
+  const [currentFireproDevisId, setCurrentFireproDevisId] = useState((ouvrir?.kind === "firepro" && ouvrir.id) || saved.currentFireproDevisId || null);
   const [fireproDevisReady, setFireproDevisReady] = useState(false);
 
   const addZoneFirePro = () => setZonesFirePro((zs) => [...zs, nouvelleZoneFirePro(zs.length + 1)]);
@@ -1008,7 +1008,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis }) 
 
   // Liste des chiffrages (devis) disponibles, et celui actuellement affiché.
   const [devisList, setDevisList] = useState(saved.devisList || []);
-  const [currentDevisId, setCurrentDevisId] = useState(saved.currentDevisId || null);
+  const [currentDevisId, setCurrentDevisId] = useState((ouvrir?.kind === "ht" && ouvrir.id) || saved.currentDevisId || null);
   const [devisReady, setDevisReady] = useState(false); // évite d'écraser un chiffrage avant la fin du chargement initial
 
   // Charge les paramètres/catalogues globaux (partagés entre tous les chiffrages)

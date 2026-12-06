@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import ExcelJS from "exceljs";
 import * as mammoth from "mammoth";
 import { signOut } from "firebase/auth";
-import { collection, doc, getDocs, writeBatch } from "firebase/firestore";
+import { collection, doc, getDocs, writeBatch, updateDoc } from "firebase/firestore";
 import { auth, db } from "./firebase.js";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
@@ -5346,7 +5346,7 @@ function AlphabetIndex({ available, anchorPrefix, tableRef }) {
   );
 }
 
-function ClientsTab({ clients, saveClients, devisList, facturesList, commandesList, settings, openPreview }) {
+function ClientsTab({ clients, saveClients, devisList, facturesList, commandesList, settings, openPreview, openChiffrage }) {
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [query, setQuery] = useState("");
@@ -5458,6 +5458,7 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
         commandesList={commandesList}
         settings={settings}
         openPreview={openPreview}
+        openChiffrage={openChiffrage}
         onBack={() => setViewing(null)}
       />
     );
@@ -5670,13 +5671,58 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
   );
 }
 
-function ClientDossier({ client, clients, devisList, facturesList, commandesList, settings, openPreview, onBack }) {
+function ClientDossier({ client, clients, devisList, facturesList, commandesList, settings, openPreview, openChiffrage, onBack }) {
   const devis = devisList.filter((d) => d.clientId === client.id);
+
+  // Chiffrages (module Chiffrage) : lus dans Firestore, rattachés au client par
+  // son identifiant, ou à défaut par le nom de société saisi dans le chiffrage.
+  const [chiffrages, setChiffrages] = useState(null); // null = chargement
+  const [chiffrageErr, setChiffrageErr] = useState(false);
+  const chargerChiffrages = useCallback(async () => {
+    try {
+      const [ht, fp] = await Promise.all([
+        getDocs(collection(db, "ht-chiffrage-devis")),
+        getDocs(collection(db, "ht-chiffrage-firepro-devis")),
+      ]);
+      const out = [
+        ...ht.docs.map((d) => ({ id: d.id, kind: "ht", aff: d.data().affaire || {}, updatedAt: d.data().updatedAt || 0 })),
+        ...fp.docs.map((d) => ({ id: d.id, kind: "firepro", aff: d.data().fireproAffaire || {}, updatedAt: d.data().updatedAt || 0 })),
+      ];
+      setChiffrages(out);
+    } catch {
+      setChiffrageErr(true);
+      setChiffrages([]);
+    }
+  }, []);
+  useEffect(() => { chargerChiffrages(); }, [chargerChiffrages]);
+  const nomClient = (client.societe || "").trim().toLowerCase();
+  const estDuClient = (c) => (c.aff.clientId ? c.aff.clientId === client.id : !!nomClient && (c.aff.client || "").trim().toLowerCase() === nomClient);
+  const chiffragesClient = (chiffrages || []).filter(estDuClient).sort((a, b) => b.updatedAt - a.updatedAt);
+  const nomsClients = new Set((clients || []).map((c) => (c.societe || "").trim().toLowerCase()));
+  const chiffragesLibres = (chiffrages || []).filter((c) => !c.aff.clientId && !estDuClient(c) && !nomsClients.has((c.aff.client || "").trim().toLowerCase())).sort((a, b) => b.updatedAt - a.updatedAt);
+  const rattacher = async (c) => {
+    try {
+      await updateDoc(doc(db, c.kind === "firepro" ? "ht-chiffrage-firepro-devis" : "ht-chiffrage-devis", c.id), c.kind === "firepro" ? { "fireproAffaire.clientId": client.id, "fireproAffaire.client": client.societe } : { "affaire.clientId": client.id, "affaire.client": client.societe });
+      chargerChiffrages();
+    } catch { alert("Impossible de rattacher ce chiffrage (connexion ?)."); }
+  };
+  // Devis issus d'un chiffrage (même référence) ; factures issues de chaque devis
+  const devisDuChiffrage = (c) => devis.filter((d) => d.chiffrageRef && d.chiffrageRef === c.aff.reference);
+  const facturesDuDevis = (d) => facturesList.filter((f) => f.refDevisId === d.id);
+  const etapeChiffrage = (c) => {
+    const ds = devisDuChiffrage(c);
+    if (ds.length === 0) return { label: "Chiffré", cls: "bg-slate-100 text-slate-600" };
+    const fs = ds.flatMap(facturesDuDevis);
+    if (fs.length === 0) return { label: "Devisé", cls: "bg-sky-100 text-sky-700" };
+    if (fs.length && fs.every((f) => f.statut === "Payée")) return { label: "Payé", cls: "bg-emerald-100 text-emerald-700" };
+    return { label: "Facturé", cls: "bg-amber-100 text-amber-700" };
+  };
   const factures = facturesList.filter((f) => f.clientId === client.id);
   const commandes = commandesList.filter((c) => c.chantierId === client.id);
 
   const totalDevisTTC = devis.reduce((s, d) => s + computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings)).ttc, 0);
   const totalFactureTTC = factures.reduce((s, f) => s + computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings)).ttc, 0);
+  const totalAchete = commandes.reduce((s, c) => s + computeTotals(c.lignes, c.remiseGlobale, docTaux(c, settings)).ttc, 0);
   const totalEncaisse = factures.filter((f) => f.statut === "Payée").reduce((s, f) => s + computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings)).ttc, 0);
 
   return (
@@ -5741,10 +5787,61 @@ function ClientDossier({ client, clients, devisList, facturesList, commandesList
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+        <KpiCard icon={<Calculator size={14} />} label="Chiffrages" value={chiffrages === null ? "…" : chiffragesClient.length} sub="module Chiffrage" />
         <KpiCard icon={<FileText size={14} />} label="Devis" value={devis.length} sub={money(totalDevisTTC) + " TTC"} />
         <KpiCard icon={<Receipt size={14} />} label="Factures" value={factures.length} sub={money(totalFactureTTC) + " TTC"} />
         <KpiCard icon={<CircleDollarSign size={14} />} label="Encaissé" value={money(totalEncaisse)} sub="factures payées" accent="text-emerald-600" />
+        <KpiCard icon={<ShoppingCart size={14} />} label="Acheté" value={money(totalAchete)} sub={`${commandes.length} commande(s) TTC`} />
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden mb-4">
+        <div className="px-4 py-3 border-b border-slate-100"><h4 className="font-semibold text-slate-800 text-sm">Chiffrages et suivi de l'affaire</h4></div>
+        {chiffrages === null ? (
+          <div className="px-4 py-6 text-center text-slate-400 text-sm">Chargement des chiffrages…</div>
+        ) : chiffragesClient.length === 0 ? (
+          <div className="px-4 py-6 text-center text-slate-400 text-sm">{chiffrageErr ? "Chiffrages inaccessibles pour le moment." : "Aucun chiffrage rattaché à ce client."}</div>
+        ) : (
+          <ul>
+            {chiffragesClient.map((c) => {
+              const et = etapeChiffrage(c);
+              const ds = devisDuChiffrage(c);
+              return (
+                <li key={c.kind + c.id} className="px-4 py-2.5 border-t border-slate-100 first:border-t-0 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium text-slate-800">{c.aff.reference || "Sans référence"} <span className="text-xs text-slate-400 font-normal">{c.kind === "firepro" ? "FirePro" : "HT/BT"}{c.updatedAt ? ` — modifié le ${new Date(c.updatedAt).toLocaleDateString("fr-FR")}` : ""}</span></div>
+                      {c.aff.site && <div className="text-xs text-slate-400">{c.aff.site}</div>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${et.cls}`}>{et.label}</span>
+                      {openChiffrage && <button onClick={() => openChiffrage(c.kind, c.id)} className="text-xs text-amber-600 hover:underline">Ouvrir</button>}
+                    </div>
+                  </div>
+                  {ds.map((d) => (
+                    <div key={d.id} className="ml-4 mt-1 text-xs text-slate-600">
+                      → Devis {d.numero} ({money(computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings)).ttc)} TTC, {d.statut})
+                      {facturesDuDevis(d).map((f) => (
+                        <div key={f.id} className="ml-4">→ Facture {f.numero} ({money(computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings)).ttc)} TTC, {f.statut})</div>
+                      ))}
+                    </div>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {chiffragesLibres.length > 0 && (
+          <div className="px-4 py-3 border-t border-slate-100 bg-slate-50">
+            <div className="text-xs text-slate-500 mb-1">Chiffrages sans client ({chiffragesLibres.length}) — rattacher à {client.societe} :</div>
+            {chiffragesLibres.slice(0, 8).map((c) => (
+              <div key={c.kind + c.id} className="flex items-center justify-between text-xs py-0.5">
+                <span>{c.aff.reference || "Sans référence"} ({c.kind === "firepro" ? "FirePro" : "HT/BT"})</span>
+                <button onClick={() => rattacher(c)} className="text-amber-600 hover:underline">Rattacher</button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden mb-4">
@@ -6960,6 +7057,8 @@ export default function App() {
   const [tab, setTab] = useState("accueil");
   const [pendingAction, setPendingAction] = useState(null); // { tab, id, action } demandé depuis le tableau de bord
   const [chiffragePrefill, setChiffragePrefill] = useState(null); // chiffrage envoyé vers un nouveau devis
+  const [chiffrageOuvrir, setChiffrageOuvrir] = useState(null); // { kind, id } : chiffrage à ouvrir depuis un dossier client
+  useEffect(() => { if (tab !== "chiffrage") setChiffrageOuvrir(null); }, [tab]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [clients, setClients] = useState([]);
   const [catalog, setCatalog] = useState(SEED_CATALOG);
@@ -7540,6 +7639,8 @@ export default function App() {
         {tab === "chiffrage" && (
           <React.Suspense fallback={<div className="text-sm text-slate-500 p-6">Chargement du module Chiffrage…</div>}>
             <ChiffrageModule
+              key={chiffrageOuvrir ? chiffrageOuvrir.id : "libre"}
+              ouvrir={chiffrageOuvrir}
               clients={clients}
               onCreateDevis={(raw) => {
                 const data = raw.kind === "firepro" ? buildFireProChiffrage(raw) : buildHTChiffrage(raw);
@@ -7570,6 +7671,7 @@ export default function App() {
             clients={clients} saveClients={saveClients}
             devisList={devisList} facturesList={facturesList} commandesList={commandesList}
             settings={settings} openPreview={openPreview}
+            openChiffrage={(kind, id) => { setChiffrageOuvrir({ kind, id }); setTab("chiffrage"); }}
           />
         )}
         {tab === "fournisseurs" && <FournisseursTab fournisseurs={fournisseurs} saveFournisseurs={saveFournisseurs} />}
