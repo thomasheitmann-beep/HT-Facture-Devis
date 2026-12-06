@@ -4144,37 +4144,49 @@ function DevisForm({ initial, clients, catalog, devisList, settings, onSave, onC
       <div className="border border-slate-200 rounded-xl p-4 mt-4">
         <div className="text-sm font-medium text-slate-700 mb-1">Familles d'équipements concernées</div>
         <p className="text-xs text-slate-400 mb-3">
-          Cochez les familles présentes dans ce devis (issues du chiffrage) — seul le total chiffré apparaît dans le
-          tableau ci-dessus ; la gamme de maintenance correspondante (limitée aux niveaux détectés) s'ajoutera
-          automatiquement à l'impression du devis.
+          Cochez les familles présentes dans ce devis (issues du chiffrage) et choisissez, pour chacune, le niveau de
+          maintenance : 1 à 4 (complet), 1-2 (entretien courant) ou 3-4 (contrôles spécialisés). Seul le total chiffré
+          apparaît dans le tableau ci-dessus ; la gamme de maintenance correspondante, limitée aux niveaux choisis,
+          s'ajoutera automatiquement à l'impression du devis.
         </p>
         <div className="flex flex-col gap-1.5">
           {EQUIPMENT_FAMILIES.map((fam) => {
             const checked = (doc.famillesEquipement || []).includes(fam);
-            const flags = doc.famillesNiveaux?.[fam];
-            let niveauLabel = "";
-            if (checked && flags) {
-              if (flags.niveau12 && flags.niveau34) niveauLabel = "entretien courant et contrôles spécialisés";
-              else if (flags.niveau12) niveauLabel = "entretien courant uniquement";
-              else if (flags.niveau34) niveauLabel = "contrôles spécialisés uniquement";
-            }
+            const flags = doc.famillesNiveaux?.[fam] || { niveau12: true, niveau34: true };
+            const niveauVal = flags.niveau12 && flags.niveau34 ? "14" : flags.niveau12 ? "12" : "34";
+            const setNiveau = (v) =>
+              setDoc({
+                ...doc,
+                famillesNiveaux: {
+                  ...(doc.famillesNiveaux || {}),
+                  [fam]: { niveau12: v === "14" || v === "12", niveau34: v === "14" || v === "34" },
+                },
+              });
             return (
-              <label key={fam} className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => {
-                    const current = doc.famillesEquipement || [];
-                    setDoc({
-                      ...doc,
-                      famillesEquipement: e.target.checked ? [...current, fam] : current.filter((x) => x !== fam),
-                    });
-                  }}
-                  className="rounded border-slate-300"
-                />
-                {fam}
-                {niveauLabel && <span className="text-xs text-amber-600">({niveauLabel})</span>}
-              </label>
+              <div key={fam} className="flex items-center gap-2 flex-wrap">
+                <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer flex-1 min-w-[220px]">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const current = doc.famillesEquipement || [];
+                      setDoc({
+                        ...doc,
+                        famillesEquipement: e.target.checked ? [...current, fam] : current.filter((x) => x !== fam),
+                      });
+                    }}
+                    className="rounded border-slate-300"
+                  />
+                  {fam}
+                </label>
+                {checked && (
+                  <Select value={niveauVal} onChange={(e) => setNiveau(e.target.value)} className="text-xs py-1">
+                    <option value="14">Niveaux 1 à 4 (complet)</option>
+                    <option value="12">Niveaux 1-2 (entretien courant)</option>
+                    <option value="34">Niveaux 3-4 (contrôles spécialisés)</option>
+                  </Select>
+                )}
+              </div>
             );
           })}
         </div>
