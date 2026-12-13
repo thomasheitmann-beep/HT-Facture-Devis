@@ -3071,111 +3071,141 @@ function buildMailtoLink(doc, party, settings, docKind) {
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-// Impression : sur iPhone/iPad (surtout depuis l'icône de l'écran d'accueil), window.print()
-// ne fonctionne pas. On génère alors un PDF du document (bibliothèques chargées à la demande)
-// puis on propose la feuille de partage d'iOS : Imprimer, Enregistrer dans Fichiers, Mail…
+// ---- PDF du document affiché (aperçu) : impression iPhone/iPad et pièce jointe des e-mails ----
 function estAppareilIOS() {
   const ua = navigator.userAgent || "";
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
-function imprimerDocument() {
-  if (!estAppareilIOS()) { window.print(); return; }
-  const area = document.querySelector(".print-area");
-  if (!area) { window.print(); return; }
-  const titre = (document.title || "Document").replace(/[^\w.\- ]+/g, "_");
-
-  // Fenêtre d'état (toujours avec un bouton Fermer)
+// Petite fenêtre d'état en DOM pur (avec toujours un bouton Fermer).
+function ouvrirVoile() {
   const voile = document.createElement("div");
   voile.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.75);display:flex;align-items:center;justify-content:center;padding:24px;font-family:-apple-system,sans-serif";
   const carte = document.createElement("div");
   carte.style.cssText = "background:#fff;border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;color:#0f172a";
   const msg = document.createElement("div");
   msg.style.cssText = "font-size:15px;margin-bottom:14px";
-  msg.textContent = "Préparation du PDF…";
   const zoneBtn = document.createElement("div");
-  const fermer = document.createElement("button");
   const styleBtn = (b, primaire) => { b.style.cssText = `display:block;width:100%;margin-top:8px;padding:12px;border-radius:10px;font-size:15px;font-weight:600;border:${primaire ? "0" : "1px solid #cbd5e1"};background:${primaire ? "#f59e0b" : "#fff"};color:#0f172a`; };
+  const bouton = (texte, primaire, onclick) => { const b = document.createElement("button"); b.textContent = texte; styleBtn(b, primaire); b.onclick = onclick; zoneBtn.appendChild(b); return b; };
+  const fermer = document.createElement("button");
   fermer.textContent = "Fermer"; styleBtn(fermer, false);
-  let cadre = null;
-  const quitter = () => { try { document.body.removeChild(voile); } catch { /* déjà retiré */ } if (cadre) { try { document.body.removeChild(cadre); } catch { /* déjà retiré */ } } };
+  const quitter = () => { try { document.body.removeChild(voile); } catch { /* déjà retiré */ } };
   fermer.onclick = quitter;
   carte.append(msg, zoneBtn, fermer); voile.appendChild(carte); document.body.appendChild(voile);
+  return { msg, bouton, quitter };
+}
 
-  (async () => {
-    try {
-      const clone = area.cloneNode(true);
-      clone.querySelectorAll(".no-print").forEach((n) => n.remove());
-      const css = Array.from(document.styleSheets)
-        .map((ss) => { try { return Array.from(ss.cssRules).map((r) => r.cssText).join("\n"); } catch { return ""; } })
-        .join("\n");
-      // Cadre invisible de 800 px : la mise en page y est celle d'un écran large (comme sur ordinateur).
-      cadre = document.createElement("iframe");
-      cadre.setAttribute("aria-hidden", "true");
-      cadre.style.cssText = "position:fixed;left:0;top:0;width:800px;height:1200px;border:0;opacity:0;pointer-events:none;z-index:-1";
-      document.body.appendChild(cadre);
-      const d = cadre.contentWindow.document;
-      d.open();
-      d.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>${css}\nbody{margin:0;background:#fff}.print-area{box-shadow:none!important;max-width:none!important;border-radius:0!important}</style></head><body>${clone.outerHTML}</body></html>`);
-      d.close();
-      await new Promise((r) => setTimeout(r, 700)); // mise en page + images
-
-      const [h2c, jsp] = await Promise.all([import("html2canvas"), import("jspdf")]);
-      const html2canvas = h2c.default || h2c;
-      const jsPDF = jsp.jsPDF || jsp.default;
-      const corps = d.body;
-      const ECHELLE = 2;
-      const canvas = await html2canvas(corps, { scale: ECHELLE, backgroundColor: "#ffffff", useCORS: true, windowWidth: 800, logging: false });
-
-      // Sauts de page imposés : annexes (CGV, gamme) et fin de page de garde
-      const top0 = corps.getBoundingClientRect().top;
-      const coupures = new Set([0, canvas.height]);
-      d.querySelectorAll(".cgv-annexe, .gamme-annexe").forEach((e) => coupures.add(Math.round((e.getBoundingClientRect().top - top0) * ECHELLE)));
-      d.querySelectorAll(".cover-page").forEach((e) => coupures.add(Math.round((e.getBoundingClientRect().bottom - top0) * ECHELLE)));
-      const bornes = Array.from(coupures).filter((y) => y >= 0 && y <= canvas.height).sort((x, y) => x - y);
-
-      const pdf = new jsPDF({ unit: "mm", format: "a4" });
-      const MARGE = 8, LARG = 210 - 2 * MARGE, HAUT = 297 - 2 * MARGE;
-      const pxParMm = canvas.width / LARG;
-      const hPagePx = Math.floor(HAUT * pxParMm);
-      let premiere = true;
-      for (let i = 0; i < bornes.length - 1; i++) {
-        for (let off = bornes[i]; off < bornes[i + 1]; off += hPagePx) {
-          const h = Math.min(hPagePx, bornes[i + 1] - off);
-          if (h < 4) continue;
-          const part = document.createElement("canvas");
-          part.width = canvas.width; part.height = h;
-          part.getContext("2d").drawImage(canvas, 0, off, canvas.width, h, 0, 0, canvas.width, h);
-          if (!premiere) pdf.addPage();
-          premiere = false;
-          pdf.addImage(part.toDataURL("image/jpeg", 0.92), "JPEG", MARGE, MARGE, LARG, h / pxParMm);
-        }
+// Fabrique le PDF (A4) de l'aperçu affiché. Bibliothèques chargées à la demande.
+async function fabriquerPdfApercu() {
+  const area = document.querySelector(".print-area");
+  if (!area) throw new Error("Aucun document affiché.");
+  const titre = (document.title || "Document").replace(/[^\w.\- ]+/g, "_");
+  const clone = area.cloneNode(true);
+  clone.querySelectorAll(".no-print").forEach((n) => n.remove());
+  const css = Array.from(document.styleSheets)
+    .map((ss) => { try { return Array.from(ss.cssRules).map((r) => r.cssText).join("\n"); } catch { return ""; } })
+    .join("\n");
+  // Cadre invisible de 800 px : la mise en page y est celle d'un écran large (comme sur ordinateur).
+  const cadre = document.createElement("iframe");
+  cadre.setAttribute("aria-hidden", "true");
+  cadre.style.cssText = "position:fixed;left:0;top:0;width:800px;height:1200px;border:0;opacity:0;pointer-events:none;z-index:-1";
+  document.body.appendChild(cadre);
+  try {
+    const d = cadre.contentWindow.document;
+    d.open();
+    d.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>${css}\nbody{margin:0;background:#fff}.print-area{box-shadow:none!important;max-width:none!important;border-radius:0!important}</style></head><body>${clone.outerHTML}</body></html>`);
+    d.close();
+    await new Promise((r) => setTimeout(r, 700)); // mise en page + images
+    const [h2c, jsp] = await Promise.all([import("html2canvas"), import("jspdf")]);
+    const html2canvas = h2c.default || h2c;
+    const jsPDF = jsp.jsPDF || jsp.default;
+    const corps = d.body;
+    const ECHELLE = 2;
+    const canvas = await html2canvas(corps, { scale: ECHELLE, backgroundColor: "#ffffff", useCORS: true, windowWidth: 800, logging: false });
+    // Sauts de page imposés : annexes (CGV, gamme) et fin de page de garde
+    const top0 = corps.getBoundingClientRect().top;
+    const coupures = new Set([0, canvas.height]);
+    d.querySelectorAll(".cgv-annexe, .gamme-annexe").forEach((e) => coupures.add(Math.round((e.getBoundingClientRect().top - top0) * ECHELLE)));
+    d.querySelectorAll(".cover-page").forEach((e) => coupures.add(Math.round((e.getBoundingClientRect().bottom - top0) * ECHELLE)));
+    const bornes = Array.from(coupures).filter((y) => y >= 0 && y <= canvas.height).sort((x, y) => x - y);
+    const pdf = new jsPDF({ unit: "mm", format: "a4" });
+    const MARGE = 8, LARG = 210 - 2 * MARGE, HAUT = 297 - 2 * MARGE;
+    const pxParMm = canvas.width / LARG;
+    const hPagePx = Math.floor(HAUT * pxParMm);
+    let premiere = true;
+    for (let i = 0; i < bornes.length - 1; i++) {
+      for (let off = bornes[i]; off < bornes[i + 1]; off += hPagePx) {
+        const h = Math.min(hPagePx, bornes[i + 1] - off);
+        if (h < 4) continue;
+        const part = document.createElement("canvas");
+        part.width = canvas.width; part.height = h;
+        part.getContext("2d").drawImage(canvas, 0, off, canvas.width, h, 0, 0, canvas.width, h);
+        if (!premiere) pdf.addPage();
+        premiere = false;
+        pdf.addImage(part.toDataURL("image/jpeg", 0.92), "JPEG", MARGE, MARGE, LARG, h / pxParMm);
       }
-      const blob = pdf.output("blob");
-      const fichier = new File([blob], `${titre}.pdf`, { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-
-      msg.textContent = "PDF prêt.";
-      const partager = document.createElement("button");
-      partager.textContent = "Partager / Imprimer le PDF"; styleBtn(partager, true);
-      partager.onclick = async () => {
-        try {
-          if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
-            await navigator.share({ files: [fichier], title: titre });
-          } else {
-            const lien = document.createElement("a");
-            lien.href = url; lien.download = `${titre}.pdf`;
-            document.body.appendChild(lien); lien.click(); document.body.removeChild(lien);
-          }
-        } catch (e) { if (e && e.name !== "AbortError") msg.textContent = "Partage impossible : " + (e.message || e); }
-      };
-      zoneBtn.appendChild(partager);
-    } catch (e) {
-      msg.textContent = "Impossible de générer le PDF : " + (e && e.message ? e.message : e);
-    } finally {
-      if (cadre) { try { document.body.removeChild(cadre); } catch { /* déjà retiré */ } cadre = null; }
     }
-  })();
+    const blob = pdf.output("blob");
+    return { titre, blob, fichier: new File([blob], `${titre}.pdf`, { type: "application/pdf" }) };
+  } finally {
+    try { document.body.removeChild(cadre); } catch { /* déjà retiré */ }
+  }
+}
+
+function telechargerBlob(blob, nom) {
+  const url = URL.createObjectURL(blob);
+  const lien = document.createElement("a");
+  lien.href = url; lien.download = nom;
+  document.body.appendChild(lien); lien.click(); document.body.removeChild(lien);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Imprimer : sur ordinateur, impression native ; sur iPhone/iPad (surtout depuis l'icône de
+// l'écran d'accueil) window.print() ne fonctionne pas : PDF + feuille de partage.
+function imprimerDocument() {
+  if (!estAppareilIOS() || !document.querySelector(".print-area")) { window.print(); return; }
+  const v = ouvrirVoile();
+  v.msg.textContent = "Préparation du PDF…";
+  fabriquerPdfApercu().then(({ titre, fichier }) => {
+    v.msg.textContent = "PDF prêt.";
+    v.bouton("Partager / Imprimer le PDF", true, async () => {
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [fichier] })) await navigator.share({ files: [fichier], title: titre });
+        else telechargerBlob(fichier, `${titre}.pdf`);
+      } catch (e) { if (e && e.name !== "AbortError") v.msg.textContent = "Partage impossible : " + (e.message || e); }
+    });
+  }).catch((e) => { v.msg.textContent = "Impossible de générer le PDF : " + (e && e.message ? e.message : e); });
+}
+
+// E-mail avec le PDF en pièce jointe.
+// iPhone/iPad : feuille de partage → Mail (PDF déjà joint, objet et texte préremplis).
+// Ordinateur : le PDF est téléchargé et le mail préparé s'ouvre ; il reste à glisser le PDF dedans
+// (un navigateur ne peut pas joindre un fichier à un lien mailto).
+function envoyerParMail(mailto) {
+  if (!document.querySelector(".print-area")) { window.location.href = mailto; return; }
+  const q = new URLSearchParams(mailto.includes("?") ? mailto.slice(mailto.indexOf("?") + 1) : "");
+  const sujet = q.get("subject") || "";
+  const corps = q.get("body") || "";
+  const v = ouvrirVoile();
+  v.msg.textContent = "Préparation du PDF…";
+  fabriquerPdfApercu().then(({ titre, fichier }) => {
+    const peutPartager = navigator.canShare && navigator.canShare({ files: [fichier] }) && estAppareilIOS();
+    if (peutPartager) {
+      v.msg.textContent = "PDF prêt. Choisissez Mail dans la feuille de partage : le PDF sera joint.";
+      v.bouton("Envoyer par e-mail", true, async () => {
+        try { await navigator.share({ files: [fichier], title: sujet || titre, text: corps }); }
+        catch (e) { if (e && e.name !== "AbortError") v.msg.textContent = "Partage impossible : " + (e.message || e); }
+      });
+    } else {
+      v.msg.textContent = "PDF prêt. Téléchargez-le, puis ouvrez le mail et glissez le PDF dedans.";
+      v.bouton("1. Télécharger le PDF", true, () => telechargerBlob(fichier, `${titre}.pdf`));
+      v.bouton("2. Ouvrir le mail préparé", false, () => { window.location.href = mailto; });
+    }
+  }).catch((e) => {
+    v.msg.textContent = "PDF impossible (" + (e && e.message ? e.message : e) + "). Le mail s'ouvre sans pièce jointe.";
+    v.bouton("Ouvrir le mail", true, () => { window.location.href = mailto; });
+  });
 }
 
 function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, gammeMaintenance, onClose }) {
@@ -3226,7 +3256,7 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
           <div className="flex flex-wrap gap-2">
             <Btn
               variant="outline"
-              onClick={() => { window.location.href = buildMailtoLink(doc, client, settings, docKind); }}
+              onClick={() => envoyerParMail(buildMailtoLink(doc, client, settings, docKind))}
               disabled={!partyEmail}
               title={partyEmail ? `Ouvrir un e-mail à ${partyEmail}` : "Aucune adresse e-mail enregistrée pour ce contact"}
             >
