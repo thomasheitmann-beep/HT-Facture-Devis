@@ -3071,6 +3071,31 @@ function buildMailtoLink(doc, party, settings, docKind) {
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+// Impression : sur iPhone/iPad, window.print() sur la page de l'app donne un résultat vide ou
+// ne fait rien (masquage CSS mal géré par Safari). On ouvre alors le document seul dans un
+// nouvel onglet, d'où « Partager > Imprimer » ou « Enregistrer en PDF » fonctionnent.
+function estAppareilIOS() {
+  const ua = navigator.userAgent || "";
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function imprimerDocument() {
+  if (!estAppareilIOS()) { window.print(); return; }
+  const area = document.querySelector(".print-area");
+  const w = window.open("", "_blank");
+  if (!area || !w) { window.print(); return; }
+  const clone = area.cloneNode(true);
+  clone.querySelectorAll(".no-print").forEach((n) => n.remove());
+  const css = Array.from(document.styleSheets)
+    .map((ss) => { try { return Array.from(ss.cssRules).map((r) => r.cssText).join("\n"); } catch { return ""; } })
+    .join("\n");
+  const extra = Array.from(area.parentElement?.querySelectorAll("style") || []).map((n) => n.textContent).join("\n");
+  w.document.open();
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${document.title || "Document"}</title><style>${css}\n${extra}\nbody{margin:0;background:#fff}.print-area{box-shadow:none!important;max-width:none!important}.aide-ios{font:14px -apple-system,sans-serif;background:#fef3c7;color:#78350f;padding:10px 14px;text-align:center}@media print{.aide-ios{display:none!important}}</style></head><body><div class="aide-ios">Pour imprimer ou enregistrer en PDF : touchez <b>Partager</b> (carré avec flèche) puis <b>Imprimer</b>.</div>${clone.outerHTML}</body></html>`);
+  w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch { /* l'utilisateur utilisera Partager > Imprimer */ } }, 600);
+}
+
 function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, gammeMaintenance, onClose }) {
   const totals = computeTotals(doc.lignes, doc.remiseGlobale, docTaux(doc, settings));
   const isDevis = type === "devis";
@@ -3125,7 +3150,7 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
             >
               <Mail size={15} /> E-mail
             </Btn>
-            <Btn variant="outline" onClick={() => window.print()}>
+            <Btn variant="outline" onClick={imprimerDocument}>
               <Printer size={15} /> Imprimer / PDF
             </Btn>
             <Btn variant="ghost" onClick={onClose}>
@@ -6571,7 +6596,7 @@ function CGVPrintView({ cgv, settings, onClose }) {
         <div className="no-print flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-slate-200 sticky top-0 bg-white z-10">
           <span className="text-sm font-medium text-slate-500">Aperçu des CGV</span>
           <div className="flex flex-wrap gap-2">
-            <Btn variant="outline" onClick={() => window.print()}><Printer size={15} /> Imprimer / PDF</Btn>
+            <Btn variant="outline" onClick={imprimerDocument}><Printer size={15} /> Imprimer / PDF</Btn>
             <Btn variant="ghost" onClick={onClose}><X size={15} /> Fermer</Btn>
           </div>
         </div>
