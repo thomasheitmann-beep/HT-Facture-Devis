@@ -3072,8 +3072,8 @@ function buildMailtoLink(doc, party, settings, docKind) {
 }
 
 // Impression : sur iPhone/iPad, window.print() sur la page de l'app donne un résultat vide ou
-// ne fait rien (masquage CSS mal géré par Safari). On ouvre alors le document seul dans un
-// nouvel onglet, d'où « Partager > Imprimer » ou « Enregistrer en PDF » fonctionnent.
+// ne fait rien (masquage CSS mal géré par Safari). On imprime donc le document seul, depuis un
+// cadre invisible de la même page : aucun nouvel onglet à refermer.
 function estAppareilIOS() {
   const ua = navigator.userAgent || "";
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -3082,18 +3082,30 @@ function estAppareilIOS() {
 function imprimerDocument() {
   if (!estAppareilIOS()) { window.print(); return; }
   const area = document.querySelector(".print-area");
-  const w = window.open("", "_blank");
-  if (!area || !w) { window.print(); return; }
+  if (!area) { window.print(); return; }
   const clone = area.cloneNode(true);
   clone.querySelectorAll(".no-print").forEach((n) => n.remove());
   const css = Array.from(document.styleSheets)
     .map((ss) => { try { return Array.from(ss.cssRules).map((r) => r.cssText).join("\n"); } catch { return ""; } })
     .join("\n");
   const extra = Array.from(area.parentElement?.querySelectorAll("style") || []).map((n) => n.textContent).join("\n");
-  w.document.open();
-  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${document.title || "Document"}</title><style>${css}\n${extra}\nbody{margin:0;background:#fff}.print-area{box-shadow:none!important;max-width:none!important}.aide-ios{font:14px -apple-system,sans-serif;background:#fef3c7;color:#78350f;padding:10px 14px;text-align:center}@media print{.aide-ios{display:none!important}}</style></head><body><div class="aide-ios">Pour imprimer ou enregistrer en PDF : touchez <b>Partager</b> (carré avec flèche) puis <b>Imprimer</b>.</div>${clone.outerHTML}</body></html>`);
-  w.document.close();
-  setTimeout(() => { try { w.focus(); w.print(); } catch { /* l'utilisateur utilisera Partager > Imprimer */ } }, 600);
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.cssText = "position:fixed;left:0;top:0;width:800px;height:1100px;border:0;opacity:0;pointer-events:none;z-index:-1";
+  document.body.appendChild(iframe);
+  const d = iframe.contentWindow.document;
+  d.open();
+  d.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${document.title || "Document"}</title><style>${css}\n${extra}\nbody{margin:0;background:#fff}.print-area{box-shadow:none!important;max-width:none!important}</style></head><body>${clone.outerHTML}</body></html>`);
+  d.close();
+  const nettoyer = () => { try { document.body.removeChild(iframe); } catch { /* déjà retiré */ } };
+  setTimeout(() => {
+    try {
+      iframe.contentWindow.focus();
+      iframe.contentWindow.addEventListener("afterprint", nettoyer);
+      iframe.contentWindow.print();
+    } catch { nettoyer(); window.print(); }
+    setTimeout(nettoyer, 120000);
+  }, 500);
 }
 
 function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, gammeMaintenance, onClose }) {
