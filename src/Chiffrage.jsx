@@ -480,11 +480,18 @@ const NIVEAUX_PRESTATION = {
   complexe: "Niveau 3-4 (complexe)",
   complet: "Niveau 1-4 (complet)",
 };
-function heuresPourNiveau(item, niveau) {
-  if (niveau === "simple") return item.heuresSimple + item.heuresPrepa;
-  if (niveau === "complexe") return item.heuresComplexe + item.heuresPrepa;
-  return item.heuresSimple + item.heuresComplexe + item.heuresPrepa; // complet
+// coefs (optionnel) : { simple, complexe } — réduction des heures pour une cellule
+// étanche (enceinte scellée : pas d'ouverture, pas de contrôle interne). La préparation
+// n'est pas réduite.
+function heuresPourNiveau(item, niveau, coefs) {
+  const cs = coefs ? coefs.simple : 1;
+  const cc = coefs ? coefs.complexe : 1;
+  if (niveau === "simple") return item.heuresSimple * cs + item.heuresPrepa;
+  if (niveau === "complexe") return item.heuresComplexe * cc + item.heuresPrepa;
+  return item.heuresSimple * cs + item.heuresComplexe * cc + item.heuresPrepa; // complet
 }
+const LABEL_FAMILLE_ETANCHE = "Cellules HTA étanches";
+const familleLabelLigne = (l) => (l.etanche ? LABEL_FAMILLE_ETANCHE : LABEL_FAMILLE[l.famille] || l.famille);
 
 function euros(n) {
   if (!isFinite(n)) return "0 €";
@@ -510,7 +517,7 @@ function findCoefCategory(catalogue, valeur) {
 }
 
 function nouveauPosteEquipement(n) {
-  return { id: uid(), nom: `Poste ${n}`, niveauTechnicien: "expert", typeJournee: "semaine", quantites: {}, niveaux: {} };
+  return { id: uid(), nom: `Poste ${n}`, niveauTechnicien: "expert", typeJournee: "semaine", quantites: {}, niveaux: {}, etanches: {} };
 }
 
 // ---------------------------------------------------------------------------
@@ -613,7 +620,7 @@ function Select({ value, onChange, options, style }) {
 // les postes) — défini en dehors du composant principal pour ne pas être
 // recréé à chaque rendu (sinon React démonte/remonte tout le tableau à
 // chaque frappe, ce qui fait perdre le focus et remonter la page).
-function TableauCatalogue({ poste, catalogueTemps, catalogueDirect, setQtePoste, setNiveauPoste }) {
+function TableauCatalogue({ poste, catalogueTemps, catalogueDirect, setQtePoste, setNiveauPoste, setEtanchePoste }) {
   return (
     <div className="flex flex-col gap-6">
       {Object.entries(catalogueTemps).map(([famId, cat]) => (
@@ -630,6 +637,14 @@ function TableauCatalogue({ poste, catalogueTemps, catalogueDirect, setQtePoste,
                       <td className="py-2 pr-3" style={{ color: INK }}>
                         {item.label}
                       </td>
+                      {famId === "hta" && (
+                        <td className="py-2 pr-3" style={{ width: 90 }}>
+                          <label style={{ fontSize: 12, color: MUTED, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", whiteSpace: "nowrap" }} title="Cellule étanche (enceinte scellée, isolation gazeuse) : heures réduites, gamme adaptée">
+                            <input type="checkbox" checked={!!(poste.etanches && poste.etanches[item.id])} onChange={(e) => setEtanchePoste(poste.id, item.id, e.target.checked)} />
+                            Étanche
+                          </label>
+                        </td>
+                      )}
                       <td className="py-2 pr-3 text-right" style={{ width: 170 }}>
                         {qte > 0 && (
                           <Select
@@ -917,6 +932,8 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         contrat: "aucun",
         degressiviteActive: true,
         heuresJour: 7,
+        coefEtancheSimple: 0.8,
+        coefEtancheComplexe: 0.6,
       },
       postesEquipement: [nouveauPosteEquipement(1)],
       lignesLibres: [],
@@ -976,12 +993,14 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
     setPostesEquipement((ps) => {
       const src = ps.find((p) => p.id === id);
       if (!src) return ps;
-      return [...ps, { ...src, id: uid(), nom: `${src.nom} (copie)`, quantites: { ...src.quantites }, niveaux: { ...(src.niveaux || {}) } }];
+      return [...ps, { ...src, id: uid(), nom: `${src.nom} (copie)`, quantites: { ...src.quantites }, niveaux: { ...(src.niveaux || {}) }, etanches: { ...(src.etanches || {}) } }];
     });
   const updatePosteEquipement = (id, patch) => setPostesEquipement((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   const removePosteEquipement = (id) => setPostesEquipement((ps) => (ps.length > 1 ? ps.filter((p) => p.id !== id) : ps));
   const setQtePoste = (posteId, itemId, v) =>
     setPostesEquipement((ps) => ps.map((p) => (p.id === posteId ? { ...p, quantites: { ...p.quantites, [itemId]: Math.max(0, v) } } : p)));
+  const setEtanchePoste = (posteId, itemId, valeur) =>
+    setPostesEquipement((ps) => ps.map((p) => (p.id === posteId ? { ...p, etanches: { ...(p.etanches || {}), [itemId]: valeur } } : p)));
   const setNiveauPoste = (posteId, itemId, niveau) =>
     setPostesEquipement((ps) => ps.map((p) => (p.id === posteId ? { ...p, niveaux: { ...(p.niveaux || {}), [itemId]: niveau } } : p)));
 
@@ -1512,21 +1531,24 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
           if (qte > 0) {
             const tarif = tarifs.expert;
             const niveau = (poste.niveaux && poste.niveaux[item.id]) || item.niveauDefaut || "complet";
-            const heures = heuresPourNiveau(item, niveau);
+            const etanche = famId === "hta" && !!(poste.etanches && poste.etanches[item.id]);
+            const coefs = etanche ? { simple: affaire.coefEtancheSimple ?? 0.8, complexe: affaire.coefEtancheComplexe ?? 0.6 } : null;
+            const heures = heuresPourNiveau(item, niveau, coefs);
             const joursHomme = (heures / heuresJourActif) * qte;
             const montantUnitaire = (heures / heuresJourActif) * tarif.jour * majoration.coef + item.amort;
             // Décomposition réelle des heures par type de temps (simple / complexe /
             // préparation), qu'importe si le niveau choisi est "1-4 complet" ou non —
             // sert au détail par niveau dans le récapitulatif.
-            const joursSimple = (niveau === "complexe" ? 0 : item.heuresSimple / heuresJourActif) * qte;
-            const joursComplexe = (niveau === "simple" ? 0 : item.heuresComplexe / heuresJourActif) * qte;
+            const joursSimple = (niveau === "complexe" ? 0 : (item.heuresSimple * (coefs ? coefs.simple : 1)) / heuresJourActif) * qte;
+            const joursComplexe = (niveau === "simple" ? 0 : (item.heuresComplexe * (coefs ? coefs.complexe : 1)) / heuresJourActif) * qte;
             const joursPrepa = (item.heuresPrepa / heuresJourActif) * qte;
             out.push({
               id: `${poste.id}-${item.id}`,
               posteId: poste.id,
               posteNom: poste.nom,
               famille: famId,
-              label: item.label,
+              label: etanche ? `${item.label} (étanche)` : item.label,
+              etanche,
               qte,
               joursHomme,
               joursSimple,
@@ -1548,7 +1570,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
       });
     });
     return out;
-  }, [postesEquipement, catalogueTemps, catalogueDirect, tarifs, majorations, affaire.heuresJour]);
+  }, [postesEquipement, catalogueTemps, catalogueDirect, tarifs, majorations, affaire.heuresJour, affaire.coefEtancheSimple, affaire.coefEtancheComplexe]);
 
   const lignesLibresCalc = useMemo(() => lignesLibres.map((l) => ({ ligne: l, ...computeLigneLibre(l) })), [
     lignesLibres,
@@ -1617,7 +1639,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
     if (!(totalFinal > 0)) { alert("Ce chiffrage n'a pas de montant : renseignez au moins un équipement avant de créer le devis."); return; }
     const lignesBrutes = [
       ...lignesCatalogue.map((l) => ({
-        designation: l.label, poste: l.posteNom, familleBrute: LABEL_FAMILLE[l.famille] || l.famille,
+        designation: l.label, poste: l.posteNom, familleBrute: familleLabelLigne(l),
         niveau: l.niveau ? NIVEAUX_PRESTATION[l.niveau] : "—", qte: l.qte, montantHT: l.montant,
       })),
       ...lignesLibresCalc.map(({ ligne: l, montant }) => ({
@@ -1695,7 +1717,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
             children: [
               dataCell(l.label, 0),
               dataCell(l.posteNom, 1),
-              dataCell(LABEL_FAMILLE[l.famille] || l.famille, 2),
+              dataCell(familleLabelLigne(l), 2),
               dataCell(l.niveau ? NIVEAUX_PRESTATION[l.niveau] : "—", 3),
               dataCell(l.qte, 4, { right: true }),
               dataCell(euros(l.montant), 5, { right: true }),
@@ -2017,6 +2039,14 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Heures travaillées / jour</label>
                   <NumberField value={affaire.heuresJour || 7} onChange={(v) => setAffaire((a) => ({ ...a, heuresJour: v }))} suffix="h" />
                 </div>
+                <div>
+                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. heures niv. 1-2</label>
+                  <NumberField value={affaire.coefEtancheSimple ?? 0.8} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheSimple: v }))} suffix="×" />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. heures niv. 3-4</label>
+                  <NumberField value={affaire.coefEtancheComplexe ?? 0.6} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheComplexe: v }))} suffix="×" />
+                </div>
                 <label className="flex items-center gap-2 pb-2" style={{ fontSize: 13, color: INK, cursor: "pointer" }}>
                   <input
                     type="checkbox"
@@ -2080,7 +2110,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                       />
                     </div>
                   </div>
-                  <TableauCatalogue poste={poste} catalogueTemps={catalogueTemps} catalogueDirect={catalogueDirect} setQtePoste={setQtePoste} setNiveauPoste={setNiveauPoste} />
+                  <TableauCatalogue poste={poste} catalogueTemps={catalogueTemps} catalogueDirect={catalogueDirect} setQtePoste={setQtePoste} setNiveauPoste={setNiveauPoste} setEtanchePoste={setEtanchePoste} />
                 </SectionCard>
               ))}
             </div>
