@@ -8,7 +8,7 @@ import { auth, db } from "./firebase.js";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
   Plus, Trash2, Pencil, Copy, ArrowRightLeft, Printer, X, Check, AlertTriangle,
-  ChevronLeft, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator
+  ChevronLeft, ChevronDown, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator
 } from "lucide-react";
 
 /* ---------------------------------------------------------------------- */
@@ -2466,6 +2466,59 @@ function StatusBadge({ statut }) {
   );
 }
 
+// Badge de statut cliquable : un appui ouvre un petit menu pour changer le statut.
+// onChange(nouveauStatut) fait l'enregistrement ; demanderConfirmation(ancien, nouveau)
+// renvoie un texte à confirmer (ou rien).
+function StatusMenu({ statut, options, onChange, demanderConfirmation }) {
+  const [pos, setPos] = useState(null);
+  const bouton = useRef(null);
+  useEffect(() => {
+    if (!pos) return;
+    const fermer = () => setPos(null);
+    window.addEventListener("scroll", fermer, true);
+    window.addEventListener("resize", fermer);
+    return () => { window.removeEventListener("scroll", fermer, true); window.removeEventListener("resize", fermer); };
+  }, [pos]);
+  const ouvrir = (e) => {
+    e.stopPropagation();
+    if (pos) { setPos(null); return; }
+    const r = bouton.current.getBoundingClientRect();
+    const hauteur = options.length * 38 + 12;
+    const enBas = r.bottom + hauteur < window.innerHeight;
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 190)), top: enBas ? r.bottom + 4 : Math.max(8, r.top - hauteur - 4) });
+  };
+  const choisir = (nouveau) => {
+    setPos(null);
+    const ref = statut === "En retard" ? "Émise" : statut;
+    if (nouveau === ref) return;
+    const msg = demanderConfirmation ? demanderConfirmation(ref, nouveau) : "";
+    if (msg && !window.confirm(msg)) return;
+    onChange(nouveau);
+  };
+  const courant = statut === "En retard" ? "Émise" : statut;
+  return (
+    <>
+      <button ref={bouton} type="button" onClick={ouvrir} title="Changer le statut" className="inline-flex items-center gap-1 rounded-full focus:outline-none focus:ring-2 focus:ring-amber-300">
+        <StatusBadge statut={statut} />
+        <ChevronDown size={13} className="text-slate-400 -ml-0.5" />
+      </button>
+      {pos && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={(e) => { e.stopPropagation(); setPos(null); }} />
+          <div className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-lg py-1 w-44" style={{ left: pos.left, top: pos.top }}>
+            {options.map((o) => (
+              <button key={o} type="button" onClick={(e) => { e.stopPropagation(); choisir(o); }} className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 ${o === courant ? "bg-slate-50" : ""}`}>
+                <StatusBadge statut={o} />
+                {o === courant && <Check size={14} className="text-amber-600" />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 /* ---------------------------------------------------------------------- */
 /* Storage layer                                                          */
 /* ---------------------------------------------------------------------- */
@@ -4806,7 +4859,13 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
                   <td className="px-4 py-2.5 font-medium text-slate-800">{d.numero}</td>
                   <td className="px-4 py-2.5 text-slate-600">{clientName(d.clientId)}</td>
                   <td className="px-4 py-2.5 text-slate-500">{fmtDate(d.date)}</td>
-                  <td className="px-4 py-2.5"><StatusBadge statut={d.statut} /></td>
+                  <td className="px-4 py-2.5">
+                    <StatusMenu
+                      statut={d.statut}
+                      options={DEVIS_STATUTS}
+                      onChange={(nv) => saveDevisList(devisList.map((x) => (x.id === d.id ? { ...x, statut: nv } : x)))}
+                    />
+                  </td>
                   <td className="px-4 py-2.5 text-right font-medium text-slate-800">{money(t.ttc)}</td>
                   <td className="px-4 py-2.5">
                     <div className="flex justify-end items-center gap-1.5 flex-wrap">
@@ -4975,7 +5034,17 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
                   <td className="px-4 py-2.5 text-slate-600">{clientName(f.clientId)}</td>
                   <td className="px-4 py-2.5 text-slate-500">{fmtDate(f.echeance)}</td>
                   <td className="px-4 py-2.5">
-                    <StatusBadge statut={st} />
+                    <StatusMenu
+                      statut={st}
+                      options={FACTURE_STATUTS}
+                      demanderConfirmation={(ancien, nouveau) =>
+                        nouveau === "Payée" ? `Marquer la facture ${f.numero} comme payée ?`
+                          : ancien === "Payée" ? `La facture ${f.numero} n'est plus « payée » : la date de paiement sera effacée. Continuer ?` : ""}
+                      onChange={(nv) =>
+                        saveFacturesList(facturesList.map((x) => (x.id === f.id
+                          ? { ...x, statut: nv, datePaiement: nv === "Payée" ? x.datePaiement || today() : "" }
+                          : x)))}
+                    />
                     {st === "Payée" && f.datePaiement && (
                       <div className="text-[11px] text-slate-400 mt-0.5">payée le {fmtDate(f.datePaiement)}</div>
                     )}
@@ -5268,7 +5337,14 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
                   <td className="px-4 py-2.5 text-slate-600">{fournisseurName(d.fournisseurId)}</td>
                   <td className="px-4 py-2.5 text-slate-600">{chantierLabel(d)}</td>
                   <td className="px-4 py-2.5 text-slate-500">{fmtDate(d.date)}</td>
-                  <td className="px-4 py-2.5"><StatusBadge statut={d.statut} /></td>
+                  <td className="px-4 py-2.5">
+                    <StatusMenu
+                      statut={d.statut}
+                      options={COMMANDE_STATUTS}
+                      demanderConfirmation={(ancien, nouveau) => (nouveau === "Annulée" ? `Annuler la commande ${d.numero} ?` : "")}
+                      onChange={(nv) => saveCommandesList(commandesList.map((x) => (x.id === d.id ? { ...x, statut: nv } : x)))}
+                    />
+                  </td>
                   <td className="px-4 py-2.5 text-right font-medium text-slate-800">{money(t.ttc)}</td>
                   <td className="px-4 py-2.5">
                     <div className="flex justify-end gap-1">
@@ -6888,7 +6964,6 @@ function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, o
         <Field label="Jours ouvrés par mois"><TextInput type="number" value={form.objectifJoursOuvres ?? 21} onChange={set("objectifJoursOuvres")} /></Field>
         <Field label="Ou objectif mensuel fixé à la main (€ HT, laisser vide pour le calcul)"><TextInput type="number" value={form.objectifMensuelManuel ?? ""} onChange={set("objectifMensuelManuel")} /></Field>
         <div className="sm:col-span-2 text-xs text-slate-400">Objectif actuel : {money(objectifMensuel(form))} HT par mois.</div>
-        <WidgetLien />
         <div className="sm:col-span-2 text-xs text-slate-400">
           Aperçu du prochain numéro de devis : {(form.numAgencePrefix ? form.numAgencePrefix + "-" : "") + (form.numPrefixDevis || "DEV")}-{fiscalYear(form.numDebutAnneeFiscale)}-001
         </div>
@@ -6996,81 +7071,6 @@ function objectifMensuel(settings) {
   const occ = Number(settings.objectifOccupation ?? 50) || 0;
   const jours = Number(settings.objectifJoursOuvres ?? 21) || 0;
   return Math.round(jour * (occ / 100) * jours);
-}
-
-/* ---------------------------------------------------------------------- */
-/* Widget iPhone « Devis & factures »                                     */
-/* ---------------------------------------------------------------------- */
-// Petit fichier JSON SANS AUCUN MONTANT, publié dans Firebase Storage sous un dossier secret
-// (calendriers/<clé>/devis-factures.json, même règle de lecture que les agendas de HT-Maintenance).
-// Le lien n'est connu que du widget ; la clé est gardée dans le stockage de l'app (clé « widget »).
-const WIDGET_STORAGE_BUCKET = "ht-maintenance.firebasestorage.app";
-const widgetUrlFichier = (cle) => `https://firebasestorage.googleapis.com/v0/b/${WIDGET_STORAGE_BUCKET}/o/${encodeURIComponent(`calendriers/${cle}/devis-factures.json`)}?alt=media`;
-// Lien direct vers une pièce : <app>/?ouvrir=devis-<id> ou facture-<id>.
-const lienPiece = (type, id) => `${window.location.origin}/?ouvrir=${type}-${encodeURIComponent(id)}`;
-function widgetResume(devisList, facturesList, clients, settings) {
-  const nomClient = (id) => (clients.find((c) => c.id === id)?.societe || "").slice(0, 80);
-  const auj = today(), mois = auj.slice(0, 7), relance = Number(settings.relanceJours) || 7;
-  const objectif = objectifMensuel(settings);
-  const factures = facturesList
-    .filter((f) => f.statut === "Émise")
-    .sort((a, b) => String(a.echeance || "9999").localeCompare(String(b.echeance || "9999")))
-    .slice(0, 30)
-    .map((f) => ({ n: f.numero || "", c: nomClient(f.clientId), e: f.echeance || "", r: !!(f.echeance && f.echeance < auj), u: lienPiece("facture", f.id) }));
-  const devis = devisList
-    .filter((d) => d.statut === "Envoyé")
-    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))
-    .slice(0, 30)
-    .map((d) => ({ n: d.numero || "", c: nomClient(d.clientId), d: d.date || "", r: daysSince(d.date) >= relance, u: lienPiece("devis", d.id) }));
-  // CA du mois en POURCENTAGE de l'objectif (aucun montant n'est publié).
-  const pct = objectif > 0 ? Math.round((realiseMois(facturesList, settings, mois).facture / objectif) * 100) : null;
-  return { v: 1, mois, relanceJours: relance, objectifPct: pct, factures, devis };
-}
-async function widgetCle({ creer = true } = {}) {
-  const cfg = await loadKey("widget", null);
-  if (cfg && cfg.cle) return cfg.cle;
-  if (!creer) return null;
-  const cle = Array.from(crypto.getRandomValues(new Uint8Array(18))).map((b) => b.toString(16).padStart(2, "0")).join("");
-  await saveKey("widget", { cle, creeLe: new Date().toISOString() });
-  return cle;
-}
-let widgetDernierPublie = "";
-async function publierWidget(devisList, facturesList, clients, settings) {
-  const user = auth.currentUser;
-  if (!user || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
-  const resume = widgetResume(devisList, facturesList, clients, settings);
-  const texte = JSON.stringify(resume);
-  if (texte === widgetDernierPublie) return;
-  const cle = await widgetCle();
-  const idToken = await user.getIdToken();
-  const nom = encodeURIComponent(`calendriers/${cle}/devis-factures.json`);
-  const res = await fetch(`https://firebasestorage.googleapis.com/v0/b/${WIDGET_STORAGE_BUCKET}/o?uploadType=media&name=${nom}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${idToken}` },
-    body: JSON.stringify({ ...resume, maj: new Date().toISOString() }),
-  });
-  if (!res.ok) throw new Error(`Publication du widget : ${res.status}`);
-  widgetDernierPublie = texte;
-}
-// Paramètres : affiche le lien du fichier lu par le widget.
-function WidgetLien() {
-  const [url, setUrl] = useState("");
-  const [copie, setCopie] = useState(false);
-  useEffect(() => { widgetCle({ creer: false }).then((c) => setUrl(c ? widgetUrlFichier(c) : "")).catch(() => setUrl("")); }, []);
-  return (
-    <div className="sm:col-span-2 text-xs text-slate-500">
-      <div className="text-sm font-semibold text-slate-700 mt-2 mb-1">Widget iPhone « Devis &amp; factures »</div>
-      {url ? (
-        <div className="flex items-center gap-2">
-          <input readOnly value={url} className="flex-1 border border-slate-300 rounded px-2 py-1 text-xs" onFocus={(e) => e.target.select()} />
-          <button type="button" className="px-2 py-1 border border-slate-300 rounded" onClick={() => { navigator.clipboard?.writeText(url); setCopie(true); setTimeout(() => setCopie(false), 1500); }}>{copie ? "Copié" : "Copier"}</button>
-        </div>
-      ) : (
-        <div>Le lien apparaîtra ici après la première publication (environ 30 secondes après l'ouverture de l'app).</div>
-      )}
-      <div className="mt-1">Fichier sans aucun montant : factures impayées, devis en attente, CA du mois en % de l'objectif.</div>
-    </div>
-  );
 }
 
 // Réalisé d'un mois (AAAA-MM), en HT : facturé = factures émises ou payées dont la date d'émission
@@ -7664,28 +7664,6 @@ export default function App() {
   const saveCommandesList = persist("commandes", setCommandesList);
   const saveCgv = persist("cgv", setCgv);
   const saveGammeMaintenance = persist("gammeMaintenance", setGammeMaintenance);
-
-  // Widget iPhone : republie le résumé (sans montants) 30 s après la dernière modification.
-  useEffect(() => {
-    if (loading || loadError) return;
-    const t = setTimeout(() => { publierWidget(devisList, facturesList, clients, settings).catch((e) => console.warn(e)); }, 30000);
-    return () => clearTimeout(t);
-  }, [loading, loadError, devisList, facturesList, clients, settings]);
-
-  // Lien direct (?ouvrir=devis-<id> ou facture-<id>, depuis le widget) : ouvre la pièce une fois les
-  // données chargées, puis retire le paramètre de l'adresse. Pièce introuvable : accueil.
-  const lienAOuvrir = useRef((() => { try { return new URLSearchParams(window.location.search).get("ouvrir"); } catch (e) { return null; } })());
-  useEffect(() => {
-    const v = lienAOuvrir.current;
-    if (!v || loading) return;
-    lienAOuvrir.current = null;
-    try { window.history.replaceState(null, "", window.location.pathname + window.location.hash); } catch (e) { /* facultatif */ }
-    const m = /^(devis|facture)-(.+)$/.exec(v);
-    if (!m) return;
-    const id = decodeURIComponent(m[2]);
-    if (m[1] === "devis" && devisList.some((d) => d.id === id)) { setTab("devis"); setPendingAction({ tab: "devis", id, action: "edit" }); }
-    else if (m[1] === "facture" && facturesList.some((f) => f.id === id)) { setTab("factures"); setPendingAction({ tab: "factures", id }); }
-  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportBackup = () => {
     const payload = {
