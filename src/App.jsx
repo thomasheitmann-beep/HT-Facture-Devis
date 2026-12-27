@@ -4726,6 +4726,15 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
 /* Devis tab                                                              */
 /* ---------------------------------------------------------------------- */
 
+// État de facturation d'un devis : factures créées à partir de lui (tous statuts, comme le calcul du solde).
+function etatFacturation(devis, facturesList, settings) {
+  const ht = (x) => computeTotals(x.lignes, x.remiseGlobale, docTaux(x, settings)).totalHT;
+  const liees = facturesList.filter((f) => f.refDevisId === devis.id);
+  const total = ht(devis);
+  const facture = liees.reduce((t, f) => t + ht(f), 0);
+  return { liees, nb: liees.length, total, facture, reste: Math.max(0, total - facture), complet: liees.length > 0 && facture >= total - 0.5, ht };
+}
+
 function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, settings, facturesList, saveFacturesList, openPreview, pendingAction, clearPendingAction, chiffragePrefill, clearChiffragePrefill }) {
   const [editing, setEditing] = useState(chiffragePrefill ? "new" : null); // null | 'new' | devis object
   const [prefill, setPrefill] = useState(chiffragePrefill || null);
@@ -4835,7 +4844,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
       </div>
 
       {converting && (
-        <ConvertModal devis={converting} onCancel={() => setConverting(null)} onConfirm={doConvert} />
+        <ConvertModal devis={converting} etat={etatFacturation(converting, facturesList, settings)} onCancel={() => setConverting(null)} onConfirm={doConvert} />
       )}
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -4865,6 +4874,19 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
                       options={DEVIS_STATUTS}
                       onChange={(nv) => saveDevisList(devisList.map((x) => (x.id === d.id ? { ...x, statut: nv } : x)))}
                     />
+                    {(() => {
+                      const ef = etatFacturation(d, facturesList, settings);
+                      if (ef.nb === 0) return null;
+                      return (
+                        <div
+                          title={ef.liees.map((f) => `${f.numero}${f.type ? " (" + f.type + ")" : ""} — ${money(ef.ht(f))} HT`).join("\n")}
+                          className={`mt-1 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${ef.complet ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-amber-50 text-amber-700 border-amber-300"}`}
+                        >
+                          <Receipt size={11} />
+                          {ef.complet ? "Facturé" : "Facturé en partie"} · {ef.nb} facture{ef.nb > 1 ? "s" : ""} · {money(ef.facture)} / {money(ef.total)} HT
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-2.5 text-right font-medium text-slate-800">{money(t.ttc)}</td>
                   <td className="px-4 py-2.5">
@@ -4901,8 +4923,10 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
   );
 }
 
-function ConvertModal({ devis, onCancel, onConfirm }) {
-  const [type, setType] = useState("Complète");
+function ConvertModal({ devis, etat, onCancel, onConfirm }) {
+  const deja = etat && etat.nb > 0;
+  // Devis déjà facturé en tout ou partie : on propose le solde par défaut.
+  const [type, setType] = useState(deja ? "Solde" : "Complète");
   const [pourcentage, setPourcentage] = useState(30);
 
   return (
@@ -4910,6 +4934,20 @@ function ConvertModal({ devis, onCancel, onConfirm }) {
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm p-5">
         <h3 className="font-semibold text-slate-800 mb-1">Convertir {devis.numero} en facture</h3>
         <p className="text-xs text-slate-500 mb-4">Choisissez le type de facture à générer.</p>
+        {deja && (
+          <div className={`rounded-lg border px-3 py-2 mb-4 text-xs ${etat.complet ? "bg-red-50 border-red-300 text-red-800" : "bg-amber-50 border-amber-300 text-amber-800"}`}>
+            <div className="font-medium mb-1">
+              {etat.complet ? "Ce devis est déjà entièrement facturé." : `Déjà facturé : ${money(etat.facture)} sur ${money(etat.total)} HT — reste ${money(etat.reste)} HT.`}
+            </div>
+            <ul className="space-y-0.5">
+              {etat.liees.map((f) => (
+                <li key={f.id}>{f.numero}{f.type ? ` (${f.type})` : ""} — {money(etat.ht(f))} HT{f.statut ? ` — ${f.statut}` : ""}</li>
+              ))}
+            </ul>
+            {!etat.complet && type === "Complète" && <div className="mt-1">Une facture complète s'ajouterait à celles-ci : risque de double facturation.</div>}
+            {etat.complet && <div className="mt-1">Créer une autre facture risque de facturer deux fois.</div>}
+          </div>
+        )}
         <div className="space-y-2 mb-4">
           {[
             ["Complète", "Facture complète (toutes les lignes du devis)"],
