@@ -7506,7 +7506,7 @@ function DashboardTab({ devisList, facturesList, saveFacturesList, commandesList
             <h4 className="font-semibold text-slate-800 text-sm flex items-center gap-2"><TrendingUp size={15} /> Objectif de {nomMois(moisCourant)}</h4>
             <span className="text-xs text-slate-400">modifiable dans Paramètres</span>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <JaugeObjectif titre="Facturé" montant={realise.facture} objectif={objectif} couleur="bg-amber-500" />
             <JaugeObjectif titre="Encaissé (payé)" montant={realise.encaisse} objectif={objectif} couleur="bg-emerald-500" />
           </div>
@@ -7539,8 +7539,8 @@ function DashboardTab({ devisList, facturesList, saveFacturesList, commandesList
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-3 mb-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3 mb-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 min-w-0">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Carnet de commandes</div>
           <div className="text-2xl font-semibold text-slate-800">{money(pil.carnetTotal)} <span className="text-sm font-normal text-slate-400">HT</span></div>
           <div className="text-xs text-slate-500 mb-2">devis acceptés restant à facturer</div>
@@ -7555,7 +7555,7 @@ function DashboardTab({ devisList, facturesList, saveFacturesList, commandesList
             </ul>
           )}
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 min-w-0">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Paiements</div>
           <div className="text-2xl font-semibold text-slate-800">{pil.delaiMoyen === null ? "—" : `${pil.delaiMoyen} j`}</div>
           <div className="text-xs text-slate-500 mb-2">{pil.delaiMoyen === null ? "pas encore de facture payée sur 90 jours" : `délai moyen de paiement (${pil.nbDelais} facture${pil.nbDelais > 1 ? "s" : ""}, 90 derniers jours)`}</div>
@@ -7566,7 +7566,7 @@ function DashboardTab({ devisList, facturesList, saveFacturesList, commandesList
             ))}
           </ul>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 min-w-0">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Pipeline de devis</div>
           <div className="text-2xl font-semibold text-slate-800">{money(pil.pipeline)} <span className="text-sm font-normal text-slate-400">HT</span></div>
           <div className="text-xs text-slate-500 mb-2">{pil.nbPipeline} devis envoyé{pil.nbPipeline > 1 ? "s" : ""}, en attente de réponse</div>
