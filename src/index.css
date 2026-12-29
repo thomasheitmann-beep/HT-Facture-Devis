@@ -10,3 +10,49 @@ body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
+
+/* Mobile : la page ne défile que verticalement (pas de glissement latéral).
+   Les tableaux larges gardent leur propre défilement horizontal dans leur cadre. */
+html {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+}
+body {
+  overflow-x: clip;
+  max-width: 100vw;
+}
+
+/* iPhone en paysage : barres haut/bas remplacées par une fine colonne d'icônes à gauche */
+.rail-seul { display: none; }
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  html { background: #0f172a; }
+  .barre-haut-mobile, .aside-bureau { display: none !important; }
+  .barre-bas-mobile {
+    display: flex !important;
+    flex-direction: column;
+    top: 0; bottom: 0; left: 0; right: auto;
+    width: 68px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-top: 0;
+    border-right: 1px solid #1e293b;
+  }
+  .barre-bas-mobile .rail-seul {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 8px 4px 4px;
+  }
+  .barre-bas-mobile .rail-seul img { width: 52px; height: auto; object-fit: contain; }
+  .barre-bas-mobile .rail-seul button { padding: 8px; }
+  .barre-bas-mobile > button {
+    min-width: 0 !important;
+    width: 100%;
+    padding: 8px 2px !important;
+    font-size: 10px !important;
+    gap: 2px !important;
+  }
+  .barre-bas-mobile > button svg { width: 20px; height: 20px; }
+  .contenu-principal {
+    margin-left: 68px;
+    padding-bottom: 1rem !important;
+  }
+}

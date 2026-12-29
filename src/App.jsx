@@ -8335,7 +8335,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-800">
       {/* Barre mobile (haut) */}
-      <div className="md:hidden sticky top-0 z-30 flex items-center gap-2 bg-slate-900 text-white px-4 py-3 no-print">
+      <div className="barre-haut-mobile md:hidden sticky top-0 z-30 flex items-center gap-2 bg-slate-900 text-white px-4 py-3 no-print">
         <button
           onClick={() => signOut(auth)}
           title="Se déconnecter"
@@ -8350,7 +8350,7 @@ export default function App() {
       </div>
 
       {/* Barre latérale (desktop) */}
-      <aside className="hidden md:flex md:w-60 bg-slate-900 text-slate-300 flex-col shrink-0 no-print">
+      <aside className="aside-bureau hidden md:flex md:w-60 bg-slate-900 text-slate-300 flex-col shrink-0 no-print">
         <div className="flex items-center px-5 py-5 border-b border-slate-800">
           <img src={SIDEBAR_LOGO_DATA_URI} alt={settings.entreprise} className="h-11 object-contain" />
         </div>
@@ -8377,7 +8377,12 @@ export default function App() {
       </aside>
 
       {/* Barre mobile (bas) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900 border-t border-slate-800 flex overflow-x-auto no-print">
+      <nav className="barre-bas-mobile md:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900 border-t border-slate-800 flex overflow-x-auto no-print">
+        {/* Visible seulement en paysage sur téléphone (colonne de gauche) */}
+        <div className="rail-seul">
+          <img src={SIDEBAR_LOGO_DATA_URI} alt={settings.entreprise} />
+          <button onClick={() => signOut(auth)} title="Se déconnecter" aria-label="Se déconnecter" className="text-slate-400"><LogOut size={18} /></button>
+        </div>
         {NAV.map((n) => {
           const Icon = n.icon;
           const active = tab === n.key;
@@ -8394,7 +8399,7 @@ export default function App() {
         })}
       </nav>
 
-      <main className="flex-1 min-w-0 p-4 md:p-6 max-w-6xl pb-24 md:pb-6">
+      <main className="contenu-principal flex-1 min-w-0 p-4 md:p-6 max-w-6xl pb-24 md:pb-6">
         {contactsError && (
           <div className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
             <AlertTriangle size={15} className="shrink-0 mt-0.5" />
