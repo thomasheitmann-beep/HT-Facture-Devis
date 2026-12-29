@@ -56,3 +56,8 @@ body {
     padding-bottom: 1rem !important;
   }
 }
+
+/* Écrans tactiles (iPad, iPhone) : chaque poste du chiffrage prend toute la largeur */
+@media (pointer: coarse) {
+  .grille-postes { grid-template-columns: minmax(0, 1fr) !important; }
+}

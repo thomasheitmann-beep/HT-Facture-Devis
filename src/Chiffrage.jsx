@@ -935,16 +935,72 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
     return prefixe + String(n).padStart(largeur, "0");
   }
 
-  // Reprend un devis existant : la référence devient son numéro ; client vide → rempli.
-  const reprendreDevis = (aff, setAff, id) => {
+  // Reprend un devis existant : référence = son numéro, client = celui du devis.
+  const reprendreDevis = (setAff, id) => {
     const d = devisExistants.find((x) => x.id === id);
     if (!d) return;
-    setAff((a) => ({
-      ...a,
-      reference: d.numero,
-      ...(!(a.client || "").trim() ? { client: d.client || "", clientId: d.clientId || a.clientId } : {}),
-    }));
+    setAff((a) => ({ ...a, reference: d.numero, client: d.client || a.client || "", clientId: d.clientId || "" }));
   };
+
+  // Blocs « Devis » et « Client » communs aux onglets Chiffrage (HT) et FirePro.
+  // Un seul menu pour le devis ; client repris du devis (lecture seule, « Changer »).
+  const [libre, setLibre] = useState({});
+  const majLibre = (cle, v) => setLibre((l) => ({ ...l, [cle]: v }));
+  function renderDevisClient(cle, aff, setAff) {
+    const ref = (aff.reference || "").trim();
+    const devisLie = devisExistants.find((d) => (d.numero || "").trim().toLowerCase() === ref.toLowerCase());
+    const numeroNouveau = proposerNumero();
+    const refLibre = !!libre[cle + "Ref"] || (!devisLie && ref && ref.toLowerCase() !== numeroNouveau.toLowerCase());
+    const valeurDevis = devisLie ? devisLie.id : refLibre ? "__autre__" : "__nouveau__";
+    const optionsDevis = [
+      { value: "__nouveau__", label: `Nouveau : ${numeroNouveau || "—"}` },
+      ...devisExistants.map((d) => ({ value: d.id, label: `${d.numero}${d.client ? " — " + d.client : ""}` })),
+      { value: "__autre__", label: "Autre référence (saisie libre)" },
+    ];
+    const surDevis = (v) => {
+      if (v === "__nouveau__") { majLibre(cle + "Ref", false); majLibre(cle + "Cli", false); setAff((a) => ({ ...a, reference: numeroNouveau })); }
+      else if (v === "__autre__") { majLibre(cle + "Ref", true); }
+      else { majLibre(cle + "Ref", false); majLibre(cle + "Cli", false); reprendreDevis(setAff, v); }
+    };
+    const idClient = clientIdAffaire(aff);
+    const clientVerrouille = !!devisLie && !!aff.client && !libre[cle + "Cli"];
+    const optionsClient = [
+      { value: "", label: "— Choisir —" },
+      ...(!idClient && aff.client ? [{ value: "__texte__", label: `${aff.client} (hors base)` }] : []),
+      ...contacts.map((c) => ({ value: c.id, label: c.societe || c.contact || "(sans nom)" })),
+    ];
+    const surClient = (v) => {
+      if (v === "__texte__") return;
+      const c = contacts.find((x) => x.id === v);
+      if (!c) { setAff((a) => ({ ...a, client: "", clientId: "" })); return; }
+      majLibre(cle + "Cli", false);
+      setAff((a) => ({ ...a, client: c.societe || c.contact || a.client, clientId: c.id, site: a.site || [c.adresse, c.cp, c.ville].filter(Boolean).join(", ") }));
+    };
+    return (
+      <>
+        <div style={{ minWidth: 0 }}>
+          <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Devis</label>
+          <Select value={valeurDevis} onChange={surDevis} options={optionsDevis} style={{ minWidth: 0 }} />
+          {refLibre && (
+            <div style={{ marginTop: 6 }}>
+              <TextField value={aff.reference} onChange={(v) => setAff((a) => ({ ...a, reference: v }))} placeholder="Référence libre" />
+            </div>
+          )}
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Client</label>
+          {clientVerrouille ? (
+            <div style={{ border: `1px solid ${LINE}`, borderRadius: 6, padding: "6px 9px", fontSize: 13, color: INK, background: "#F7F7F4", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minHeight: 34 }}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{aff.client}</span>
+              <button type="button" onClick={() => majLibre(cle + "Cli", true)} style={{ fontSize: 12, color: "#185FA5", flexShrink: 0 }}>Changer</button>
+            </div>
+          ) : (
+            <Select value={idClient || (aff.client ? "__texte__" : "")} onChange={surClient} options={optionsClient} style={{ minWidth: 0 }} />
+          )}
+        </div>
+      </>
+    );
+  }
 
   // Contenu vierge d'un chiffrage — les tarifs/catalogues (ci-dessus) restent
   // partagés entre tous les chiffrages, seuls affaire/postes/lignes sont propres
@@ -1971,7 +2027,6 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
       <div style={{ background: INK }} className="px-4 md:px-6 py-4 md:py-5">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <img src="/logo-ht-maintenance.png" alt="HT Maintenance" style={{ width: 34, height: 34, borderRadius: 8 }} className="shrink-0" />
             <div>
               <div style={{ color: "#fff", fontWeight: 700, fontSize: 16, letterSpacing: 0.2 }}>HT Maintenance</div>
               <div style={{ color: "#9AA6B2", fontSize: 12 }} className="hidden sm:block">Outil de chiffrage — HTA / BT</div>
@@ -2004,16 +2059,16 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {tab === "chiffrage" && (
           <>
             <div style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="p-4 flex flex-wrap items-center gap-3 justify-between">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 w-full md:w-auto md:flex-1" style={{ minWidth: 0 }}>
                 <span style={{ fontSize: 11, color: MUTED }}>Chiffrage</span>
                 <Select
                   value={currentDevisId || ""}
                   onChange={(id) => chargerDevis(id)}
                   options={devisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 240, width: "auto" }}
+                  style={{ minWidth: 0, width: "100%" }}
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button onClick={nouveauChiffrage} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ background: AMBER, color: INK }}>
                   <Plus size={15} /> Nouveau
                 </button>
@@ -2038,24 +2093,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
               }
             >
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Référence</label>
-                  <TextField value={affaire.reference} onChange={(v) => setAffaire((a) => ({ ...a, reference: v }))} />
-                  {devisExistants.length > 0 && (
-                    <div style={{ marginTop: 6 }}>
-                      <Select
-                        value=""
-                        onChange={(id) => reprendreDevis(affaire, setAffaire, id)}
-                        options={[{ value: "", label: "Reprendre un devis existant…" }, ...devisExistants.map((d) => ({ value: d.id, label: `${d.numero}${d.client ? " — " + d.client : ""}` }))]}
-                        style={{ fontSize: 12 }}
-                      />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Client</label>
-                  <TextField value={affaire.client} onChange={(v) => setAffaire((a) => ({ ...a, client: v }))} placeholder="Nom du client" />
-                </div>
+                {renderDevisClient("ht", affaire, setAffaire)}
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Site</label>
                   <TextField value={affaire.site} onChange={(v) => setAffaire((a) => ({ ...a, site: v }))} placeholder="Site / adresse" />
@@ -2094,24 +2132,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
               </div>
             </SectionCard>
 
-            <SectionCard
-              title="Client"
-              subtitle="Base clients partagée — à créer ou modifier dans l'onglet Clients"
-              icon={FileText}
-            >
-              <div className="flex items-end gap-3 flex-wrap mb-2">
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Sélectionner un client existant</label>
-                  <Select
-                    value={selectedContactId}
-                    onChange={choisirContactPourAffaire}
-                    options={[{ value: "", label: "— Choisir —" }, ...contacts.map((c) => ({ value: c.id, label: c.societe || c.contact || "(sans nom)" }))]}
-                  />
-                </div>
-              </div>
-            </SectionCard>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            <div className="grille-postes grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
               {postesEquipement.map((poste, index) => (
                 <SectionCard
                   key={poste.id}
@@ -2327,7 +2348,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                   value={currentDevisId || ""}
                   onChange={(id) => chargerDevis(id)}
                   options={devisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 240, width: "auto" }}
+                  style={{ minWidth: 0, width: "100%" }}
                 />
               </div>
               {onCreateDevis && (
@@ -2341,15 +2362,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
             </div>
 
             <SectionCard title="Résumé de l'affaire" icon={FileText}>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-2">
-                <div>
-                  <div style={{ fontSize: 11, color: MUTED }}>Référence</div>
-                  <div style={{ fontWeight: 600, color: INK }}>{affaire.reference || "—"}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: MUTED }}>Client</div>
-                  <div style={{ fontWeight: 600, color: INK }}>{affaire.client || "—"}</div>
-                </div>
+              <div className="grid grid-cols-2 gap-4 mb-2">
                 <div>
                   <div style={{ fontSize: 11, color: MUTED }}>Site</div>
                   <div style={{ fontWeight: 600, color: INK }}>{affaire.site || "—"}</div>
@@ -2544,13 +2557,13 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
             </div>
 
             <div style={{ background: "#FFFBF7", border: `1px solid #F0DCCF`, borderRadius: 10 }} className="p-4 mt-2 flex flex-wrap items-center gap-3 justify-between">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 w-full md:w-auto md:flex-1" style={{ minWidth: 0 }}>
                 <span style={{ fontSize: 11, color: MUTED }}>Devis FirePro</span>
                 <Select
                   value={currentFireproDevisId || ""}
                   onChange={(id) => chargerDevisFirePro(id)}
                   options={fireproDevisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 240, width: "auto" }}
+                  style={{ minWidth: 0, width: "100%" }}
                 />
               </div>
               {onCreateDevis && (
@@ -2663,16 +2676,16 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {tab === "firepro" && (
           <>
             <div style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="p-4 flex flex-wrap items-center gap-3 justify-between">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 w-full md:w-auto md:flex-1" style={{ minWidth: 0 }}>
                 <span style={{ fontSize: 11, color: MUTED }}>FirePro</span>
                 <Select
                   value={currentFireproDevisId || ""}
                   onChange={(id) => chargerDevisFirePro(id)}
                   options={fireproDevisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 240, width: "auto" }}
+                  style={{ minWidth: 0, width: "100%" }}
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button onClick={nouveauChiffrageFirePro} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ background: AMBER, color: INK }}>
                   <Plus size={15} /> Nouveau
                 </button>
@@ -2692,24 +2705,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
 
             <SectionCard title="Informations de l'affaire FirePro" icon={FileText}>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Référence</label>
-                  <TextField value={fireproAffaire.reference} onChange={(v) => setFireproAffaire((a) => ({ ...a, reference: v }))} />
-                  {devisExistants.length > 0 && (
-                    <div style={{ marginTop: 6 }}>
-                      <Select
-                        value=""
-                        onChange={(id) => reprendreDevis(fireproAffaire, setFireproAffaire, id)}
-                        options={[{ value: "", label: "Reprendre un devis existant…" }, ...devisExistants.map((d) => ({ value: d.id, label: `${d.numero}${d.client ? " — " + d.client : ""}` }))]}
-                        style={{ fontSize: 12 }}
-                      />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Client</label>
-                  <TextField value={fireproAffaire.client} onChange={(v) => setFireproAffaire((a) => ({ ...a, client: v }))} placeholder="Nom du client" />
-                </div>
+                {renderDevisClient("fp", fireproAffaire, setFireproAffaire)}
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Site</label>
                   <TextField value={fireproAffaire.site} onChange={(v) => setFireproAffaire((a) => ({ ...a, site: v }))} placeholder="Site / adresse" />
