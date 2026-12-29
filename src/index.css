@@ -104,3 +104,10 @@ body {
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
   .chiffrage-sticky { top: 0 !important; }
 }
+
+/* Champs de saisie du chiffrage : 38 px sur Mac, 44 px au doigt (16 px évite le zoom iOS) */
+.champ-saisie { min-height: 38px; box-sizing: border-box; }
+.champ-stepper { min-height: 34px; box-sizing: border-box; }
+@media (pointer: coarse) {
+  .champ-saisie { min-height: 44px; font-size: 16px !important; }
+}

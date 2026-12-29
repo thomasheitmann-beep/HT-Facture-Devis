@@ -544,7 +544,7 @@ function SectionCard({ title, icon: Icon, children, right, subtitle, bg }) {
 // a le focus (permet d'effacer, taper "1" puis "0" pour "10", virgule ou
 // point) et ne se resynchronise sur la valeur numérique qu'à la perte de
 // focus ou si la valeur change depuis l'extérieur.
-function NumberField({ value, onChange, suffix, width = 90 }) {
+function NumberField({ value, onChange, suffix, width = 90, classe = "champ-saisie" }) {
   const [text, setText] = useState(String(value ?? 0));
   const [focused, setFocused] = useState(false);
 
@@ -553,8 +553,9 @@ function NumberField({ value, onChange, suffix, width = 90 }) {
   }, [value, focused]);
 
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className={width === "100%" ? "flex items-center gap-1 w-full" : "inline-flex items-center gap-1"}>
       <input
+        className={classe}
         type="text"
         inputMode="decimal"
         value={text}
@@ -573,6 +574,7 @@ function NumberField({ value, onChange, suffix, width = 90 }) {
         }}
         style={{
           width,
+          minWidth: 0,
           border: `1px solid ${LINE}`,
           borderRadius: 6,
           padding: "5px 8px",
@@ -583,7 +585,7 @@ function NumberField({ value, onChange, suffix, width = 90 }) {
           colorScheme: "light",
         }}
       />
-      {suffix && <span style={{ fontSize: 12, color: MUTED }}>{suffix}</span>}
+      {suffix && <span style={{ fontSize: 12, color: MUTED, flexShrink: 0 }}>{suffix}</span>}
     </span>
   );
 }
@@ -591,6 +593,7 @@ function NumberField({ value, onChange, suffix, width = 90 }) {
 function TextField({ value, onChange, placeholder, style }) {
   return (
     <input
+      className="champ-saisie"
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -603,6 +606,7 @@ function TextField({ value, onChange, placeholder, style }) {
 function Select({ value, onChange, options, style }) {
   return (
     <select
+      className="champ-saisie"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       style={{ border: `1px solid ${LINE}`, borderRadius: 6, padding: "6px 9px", fontSize: 13, color: INK, background: "#fff", colorScheme: "light", width: "100%", ...style }}
@@ -623,11 +627,61 @@ function Stepper({ value, onChange, unite }) {
     <span className="inline-flex items-center gap-1.5">
       <span className="inline-flex items-center" style={{ border: `1px solid ${LINE}`, borderRadius: 8, overflow: "hidden" }}>
         <button type="button" aria-label="Moins" style={btn} onClick={() => onChange(Math.max(0, (Number(value) || 0) - 1))}><Minus size={16} /></button>
-        <NumberField value={value} onChange={onChange} width={44} />
+        <NumberField value={value} onChange={onChange} width={44} classe="champ-stepper" />
         <button type="button" aria-label="Plus" style={btn} onClick={() => onChange((Number(value) || 0) + 1)}><Plus size={16} /></button>
       </span>
       {unite && <span style={{ fontSize: 12, color: MUTED, minWidth: 14 }}>{unite}</span>}
     </span>
+  );
+}
+
+// Chapitre repliable (titre, nombre de lignes saisies, contenu). L'état ouvert/fermé est local.
+function Chapitre({ titre, saisis = 0, total, compte, resume, defaultOpen = false, pad = false, children }) {
+  const [ouvert, setOuvert] = useState(defaultOpen);
+  return (
+    <div style={{ border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden", background: "#fff" }}>
+      <button
+        type="button"
+        onClick={() => setOuvert((v) => !v)}
+        aria-expanded={ouvert}
+        className="w-full flex items-center justify-between gap-2 px-3 py-3 text-left"
+        style={{ background: saisis > 0 ? "#FBF3E4" : "#FAFAF8", minHeight: 48 }}
+      >
+        <span style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3, minWidth: 0 }}>{titre}</span>
+        <span className="flex items-center gap-2" style={{ fontSize: 12, color: MUTED, minWidth: 0 }}>
+          {saisis > 0 ? (
+            <span style={{ color: "#8A5A0B", fontWeight: 600, whiteSpace: "nowrap" }}>{saisis} saisi{saisis > 1 ? "s" : ""}{total ? ` · ${total}` : ""}</span>
+          ) : resume ? (
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 190 }}>{resume}</span>
+          ) : compte ? (
+            <span style={{ whiteSpace: "nowrap" }}>{compte}</span>
+          ) : null}
+          {ouvert ? <ChevronUp size={16} className="shrink-0" /> : <ChevronDown size={16} className="shrink-0" />}
+        </span>
+      </button>
+      {ouvert && <div className={pad ? "px-3 py-3" : "px-3"}>{children}</div>}
+    </div>
+  );
+}
+
+// Champ étiqueté (libellé au-dessus, contenu en dessous) pour les écrans de paramètres.
+function Champ({ label, children, style }) {
+  return (
+    <div style={{ minWidth: 0, ...style }}>
+      <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+// Ligne d'article : libellé, détail (masse / prix) et quantité avec − / +.
+function LigneArticle({ label, detail, qte, onChange, unite = "u" }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" style={{ borderTop: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent", margin: "0 -12px", padding: "8px 12px" }}>
+      <div style={{ flex: "1 1 200px", minWidth: 0, color: INK, fontSize: 13 }}>{label}</div>
+      {detail && <div style={{ color: MUTED, fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{detail}</div>}
+      <Stepper value={qte} onChange={onChange} unite={unite} />
+    </div>
   );
 }
 
@@ -991,6 +1045,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   const [menuOuvert, setMenuOuvert] = useState(false);
   const [paramsOuverts, setParamsOuverts] = useState(false);
   const [postesOuverts, setPostesOuverts] = useState({});
+  const [zonesOuvertes, setZonesOuvertes] = useState({});
   const majLibre = (cle, v) => setLibre((l) => ({ ...l, [cle]: v }));
   function renderDevisClient(cle, aff, setAff) {
     const ref = (aff.reference || "").trim();
@@ -2124,6 +2179,24 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                   </button>
                 </div>
               )}
+              {tab === "parametres" && (
+                <div className="flex items-center gap-2 mt-2">
+                  <button onClick={enregistrerParametresMaintenant} style={{ ...btnMenu, background: AMBER, color: INK, flex: 1, justifyContent: "center", minWidth: 0 }}>
+                    <span style={{ whiteSpace: "nowrap" }}>Enregistrer les valeurs</span>
+                  </button>
+                  <button onClick={annulerModifications} style={{ ...btnMenu, border: "1px solid #4B5563", color: "#fff" }}>Annuler</button>
+                  <button onClick={() => setMenuOuvert((v) => !v)} aria-expanded={menuOuvert} aria-label="Plus d'actions" style={{ ...btnMenu, border: "1px solid #4B5563", color: "#fff", padding: "0 10px" }}>
+                    <MoreHorizontal size={18} />
+                  </button>
+                </div>
+              )}
+              {tab === "parametres" && menuOuvert && (
+                <div className="mt-2 p-3" style={{ background: "#fff", borderRadius: 10 }}>
+                  <button onClick={() => { setMenuOuvert(false); reinitialiserParametres(); }} style={{ ...btnMenu, border: `1px solid ${LINE}`, color: "#B0473E" }}>
+                    <Trash2 size={14} /> Réinitialiser aux valeurs d'usine
+                  </button>
+                </div>
+              )}
               {avecActions && menuOuvert && (
                 <div className="mt-2 p-3 flex flex-col gap-3" style={{ background: "#fff", borderRadius: 10 }}>
                   <div>
@@ -2775,151 +2848,132 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {/* ---------------- ONGLET FIREPRO ---------------- */}
         {tab === "firepro" && (
           <>
-            <SectionCard title="Informations de l'affaire FirePro" icon={FileText}>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <SectionCard title="Affaire FirePro" icon={FileText}>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {renderDevisClient("fp", fireproAffaire, setFireproAffaire)}
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Site</label>
                   <TextField value={fireproAffaire.site} onChange={(v) => setFireproAffaire((a) => ({ ...a, site: v }))} placeholder="Site / adresse" />
                 </div>
               </div>
             </SectionCard>
 
-            {zonesFireProCalc.map(({ zone, volume, masseNecessaire, masseEffective, montantTotal, suffisant }, index) => (
-              <SectionCard
-                key={zone.id}
-                title={zone.nom}
-                subtitle="Dimensionnement EN 15276 : masse nécessaire = volume × densité de la classe (g/m³) × coef. remplissage × coef. confinement"
-                icon={Flame}
-                bg={index % 2 === 1 ? "#F3F4F5" : "#fff"}
-                right={
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => dupliquerZoneFirePro(zone.id)} title="Dupliquer ce local" style={{ color: INK_2 }} className="p-1.5">
+            {zonesFireProCalc.map(({ zone, volume, masseNecessaire, masseEffective, montantTotal, suffisant }, index) => {
+              const ouvert = zonesOuvertes[zone.id] ?? index === 0;
+              const classe = fireproClasses.find((c) => c.id === zone.classeId);
+              const nbGen = fireproGenerateurs.filter((g) => (zone.generateurs[g.id] || 0) > 0).length;
+              return (
+                <div key={zone.id} style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="overflow-hidden">
+                  <div className="flex items-center gap-1 pr-2" style={{ borderBottom: ouvert ? `1px solid ${LINE}` : "none" }}>
+                    <button
+                      type="button"
+                      onClick={() => setZonesOuvertes((o) => ({ ...o, [zone.id]: !ouvert }))}
+                      aria-expanded={ouvert}
+                      className="flex-1 flex items-center justify-between gap-3 px-4 py-3 text-left"
+                      style={{ minWidth: 0 }}
+                    >
+                      <span style={{ minWidth: 0 }}>
+                        <span className="flex items-center gap-2"><Flame size={16} color={INK_2} /><span style={{ color: INK, fontWeight: 600, fontSize: 15 }}>{zone.nom}</span></span>
+                        <span style={{ display: "block", color: MUTED, fontSize: 12, marginTop: 2 }}>
+                          {classe ? classe.label : "—"} · {volume.toFixed(1)} m³ · {nbGen} générateur{nbGen > 1 ? "s" : ""}
+                          {nbGen > 0 && <span style={{ color: suffisant ? "#2F7D3C" : "#B0473E", fontWeight: 600 }}> · {suffisant ? "✓ suffisant" : "✗ insuffisant"}</span>}
+                          {montantTotal > 0 ? ` · ${euros(montantTotal)}` : ""}
+                        </span>
+                      </span>
+                      {ouvert ? <ChevronUp size={20} color={MUTED} /> : <ChevronDown size={20} color={MUTED} />}
+                    </button>
+                    <button onClick={() => dupliquerZoneFirePro(zone.id)} title="Dupliquer ce local" aria-label="Dupliquer ce local" style={{ color: INK_2, width: 40, height: 40 }} className="flex items-center justify-center">
                       <Copy size={16} />
                     </button>
                     {zonesFirePro.length > 1 && (
-                      <button onClick={() => removeZoneFirePro(zone.id)} title="Supprimer ce local" style={{ color: "#B0473E" }} className="p-1.5">
+                      <button onClick={() => removeZoneFirePro(zone.id)} title="Supprimer ce local" aria-label="Supprimer ce local" style={{ color: "#B0473E", width: 40, height: 40 }} className="flex items-center justify-center">
                         <Trash2 size={16} />
                       </button>
                     )}
                   </div>
-                }
-              >
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Nom du local</label>
-                    <TextField value={zone.nom} onChange={(v) => updateZoneFirePro(zone.id, { nom: v })} />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Classe de feu</label>
-                    <Select
-                      value={zone.classeId}
-                      onChange={(v) => updateZoneFirePro(zone.id, { classeId: v })}
-                      options={fireproClasses.map((c) => ({ value: c.id, label: `${c.label} (${c.dad} g/m³)` }))}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Confinement</label>
-                    <Select
-                      value={zone.confinementId}
-                      onChange={(v) => updateZoneFirePro(zone.id, { confinementId: v })}
-                      options={Object.entries(fireproConfinement).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
-                    />
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-1">
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Largeur (m)</label>
-                    <NumberField value={zone.largeur} onChange={(v) => updateZoneFirePro(zone.id, { largeur: v })} width="100%" />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Profondeur (m)</label>
-                    <NumberField value={zone.profondeur} onChange={(v) => updateZoneFirePro(zone.id, { profondeur: v })} width="100%" />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Hauteur (m)</label>
-                    <NumberField value={zone.hauteur} onChange={(v) => updateZoneFirePro(zone.id, { hauteur: v })} width="100%" />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Coef. remplissage</label>
-                    <NumberField value={zone.coefRemplissage} onChange={(v) => updateZoneFirePro(zone.id, { coefRemplissage: v })} suffix="×" width="100%" />
-                  </div>
-                </div>
-                <div className="mb-4">
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Volume forcé (m³) — optionnel, prioritaire sur largeur × profondeur × hauteur</label>
-                  <NumberField value={zone.volumeManuel} onChange={(v) => updateZoneFirePro(zone.id, { volumeManuel: v })} suffix="m³" width={140} />
-                </div>
+                  <div style={{ display: ouvert ? "block" : "none" }} className="p-4">
+                    <div style={{ color: MUTED, fontSize: 11.5, marginBottom: 10 }}>Dimensionnement EN 15276 : masse nécessaire = volume × densité de la classe (g/m³) × coef. remplissage × coef. confinement</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+                      <div>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Nom du local</label>
+                        <TextField value={zone.nom} onChange={(v) => updateZoneFirePro(zone.id, { nom: v })} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Classe de feu</label>
+                        <Select
+                          value={zone.classeId}
+                          onChange={(v) => updateZoneFirePro(zone.id, { classeId: v })}
+                          options={fireproClasses.map((c) => ({ value: c.id, label: `${c.label} (${c.dad} g/m³)` }))}
+                        />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Confinement</label>
+                        <Select
+                          value={zone.confinementId}
+                          onChange={(v) => updateZoneFirePro(zone.id, { confinementId: v })}
+                          options={Object.entries(fireproConfinement).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
+                        />
+                      </div>
+                    </div>
 
-                <div
-                  style={{ background: suffisant ? "#EAF6EC" : "#FDEEEC", border: `1px solid ${suffisant ? "#8FBF98" : "#E3A79E"}`, borderRadius: 8 }}
-                  className="p-3 mb-5 flex flex-wrap gap-x-6 gap-y-1 items-center justify-between"
-                >
-                  <span style={{ fontSize: 13, color: INK }}>Volume : <b>{volume.toFixed(2)} m³</b></span>
-                  <span style={{ fontSize: 13, color: INK }}>Masse nécessaire : <b>{Math.round(masseNecessaire)} g</b></span>
-                  <span style={{ fontSize: 13, color: INK }}>Masse effective : <b>{Math.round(masseEffective)} g</b></span>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: suffisant ? "#2F7D3C" : "#B0473E" }}>{suffisant ? "✓ Suffisant" : "✗ Insuffisant"}</span>
-                </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-3">
+                      <div>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Largeur (m)</label>
+                        <NumberField value={zone.largeur} onChange={(v) => updateZoneFirePro(zone.id, { largeur: v })} width="100%" />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Profondeur (m)</label>
+                        <NumberField value={zone.profondeur} onChange={(v) => updateZoneFirePro(zone.id, { profondeur: v })} width="100%" />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Hauteur (m)</label>
+                        <NumberField value={zone.hauteur} onChange={(v) => updateZoneFirePro(zone.id, { hauteur: v })} width="100%" />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Coef. remplissage</label>
+                        <NumberField value={zone.coefRemplissage} onChange={(v) => updateZoneFirePro(zone.id, { coefRemplissage: v })} suffix="×" width="100%" />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Volume forcé (m³)</label>
+                        <NumberField value={zone.volumeManuel} onChange={(v) => updateZoneFirePro(zone.id, { volumeManuel: v })} width="100%" />
+                      </div>
+                    </div>
+                    <div style={{ color: MUTED, fontSize: 11, marginBottom: 12 }}>Le volume forcé, s'il est renseigné, est prioritaire sur largeur × profondeur × hauteur.</div>
 
-                <div style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 6 }}>Générateurs</div>
-                <div className="overflow-x-auto mb-5">
-                  <table className="w-full" style={{ fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ color: MUTED, textAlign: "left" }}>
-                        <th className="pb-1.5 font-medium">Désignation</th>
-                        <th className="pb-1.5 font-medium text-right">Masse</th>
-                        <th className="pb-1.5 font-medium text-right">Prix</th>
-                        <th className="pb-1.5 font-medium text-right">Qté</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fireproGenerateurs.map((g) => {
-                        const qte = zone.generateurs[g.id] || 0;
-                        return (
-                          <tr key={g.id} style={{ borderTop: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent" }}>
-                            <td className="py-1.5 pr-3" style={{ color: INK }}>{g.label}</td>
-                            <td className="py-1.5 text-right" style={{ color: MUTED }}>{g.masse} g</td>
-                            <td className="py-1.5 text-right" style={{ color: MUTED, fontVariantNumeric: "tabular-nums" }}>{euros(g.prix)}</td>
-                            <td className="py-1.5 text-right" style={{ width: 90 }}>
-                              <NumberField value={qte} onChange={(v) => setGenerateurZone(zone.id, g.id, v)} suffix="u" width={64} />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                    <div
+                      style={{ background: suffisant ? "#EAF6EC" : "#FDEEEC", border: `1px solid ${suffisant ? "#8FBF98" : "#E3A79E"}`, borderRadius: 8 }}
+                      className="p-3 mb-4 flex flex-wrap gap-x-6 gap-y-1 items-center justify-between"
+                    >
+                      <span style={{ fontSize: 13, color: INK }}>Volume : <b>{volume.toFixed(2)} m³</b></span>
+                      <span style={{ fontSize: 13, color: INK }}>Masse nécessaire : <b>{Math.round(masseNecessaire)} g</b></span>
+                      <span style={{ fontSize: 13, color: INK }}>Masse effective : <b>{Math.round(masseEffective)} g</b></span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: suffisant ? "#2F7D3C" : "#B0473E" }}>{suffisant ? "✓ Suffisant" : "✗ Insuffisant"}</span>
+                    </div>
 
-                {Object.entries(fireproAccessoires).map(([famId, fam]) => (
-                  <div key={famId} className="mb-5">
-                    <div style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 6 }}>{fam.label}</div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full" style={{ fontSize: 13 }}>
-                        <tbody>
-                          {fam.items.map((item) => {
-                            const qte = zone.accessoires[item.id] || 0;
-                            return (
-                              <tr key={item.id} style={{ borderBottom: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent" }}>
-                                <td className="py-1.5 pr-3" style={{ color: INK }}>{item.label}</td>
-                                <td className="py-1.5 text-right" style={{ color: MUTED, fontVariantNumeric: "tabular-nums", width: 90 }}>{euros(item.prix)}</td>
-                                <td className="py-1.5 text-right" style={{ width: 90 }}>
-                                  <NumberField value={qte} onChange={(v) => setAccessoireZone(zone.id, item.id, v)} suffix="u" width={64} />
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                    <div className="flex flex-col gap-3">
+                      <Chapitre titre="Générateurs" saisis={nbGen}>
+                        {fireproGenerateurs.map((g) => (
+                          <LigneArticle key={g.id} label={g.label} detail={`${g.masse} g · ${euros(g.prix)}`} qte={zone.generateurs[g.id] || 0} onChange={(v) => setGenerateurZone(zone.id, g.id, v)} />
+                        ))}
+                      </Chapitre>
+                      {Object.entries(fireproAccessoires).map(([famId, fam]) => (
+                        <Chapitre key={famId} titre={fam.label} saisis={fam.items.filter((it) => (zone.accessoires[it.id] || 0) > 0).length}>
+                          {fam.items.map((item) => (
+                            <LigneArticle key={item.id} label={item.label} detail={euros(item.prix)} qte={zone.accessoires[item.id] || 0} onChange={(v) => setAccessoireZone(zone.id, item.id, v)} />
+                          ))}
+                        </Chapitre>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-3 mt-4" style={{ borderTop: `2px solid ${INK}` }}>
+                      <span style={{ fontWeight: 700, color: INK }}>Sous-total {zone.nom}</span>
+                      <span style={{ fontWeight: 800, color: INK, fontSize: 18, fontVariantNumeric: "tabular-nums" }}>{euros(montantTotal)}</span>
                     </div>
                   </div>
-                ))}
-
-                <div className="flex items-center justify-between pt-3" style={{ borderTop: `2px solid ${INK}` }}>
-                  <span style={{ fontWeight: 700, color: INK }}>Sous-total {zone.nom}</span>
-                  <span style={{ fontWeight: 800, color: INK, fontSize: 18, fontVariantNumeric: "tabular-nums" }}>{euros(montantTotal)}</span>
                 </div>
-              </SectionCard>
-            ))}
+              );
+            })}
 
             <button
               onClick={addZoneFirePro}
@@ -2934,314 +2988,264 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {/* ---------------- ONGLET PARAMETRES ---------------- */}
         {tab === "parametres" && (
           <>
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span style={{ fontSize: 12, color: MUTED }}>Vos modifications sont enregistrées automatiquement dans ce navigateur.</span>
-              <div className="flex items-center gap-3 flex-wrap">
-                <button onClick={enregistrerParametresMaintenant} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ background: AMBER, color: INK }}>
-                  Enregistrer les valeurs
-                </button>
-                <button onClick={annulerModifications} className="text-sm underline" style={{ color: INK_2 }}>
-                  Annuler mes modifications
-                </button>
-                <button onClick={reinitialiserParametres} className="text-sm underline" style={{ color: "#B0473E" }}>
-                  Réinitialiser aux valeurs d'usine
-                </button>
-              </div>
+            <div style={{ fontSize: 12, color: MUTED }}>Vos modifications sont enregistrées automatiquement dans ce navigateur. Les boutons « Enregistrer » et « Annuler » sont dans la barre du haut.</div>
+
+            <div className="flex flex-col gap-3">
+              <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>Réglages généraux</div>
+              <Chapitre titre="Prix jour technicien" resume={Object.values(tarifs).map((t) => `${t.label} ${euros(t.jour)}`).join(" · ")} pad>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {Object.entries(tarifs).map(([key, t]) => (
+                    <div key={key} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
+                      <div style={{ fontWeight: 600, color: INK, marginBottom: 8 }}>{t.label}</div>
+                      <Champ label="Prix / jour">
+                        <NumberField value={t.jour} onChange={(v) => setTarifs((s) => ({ ...s, [key]: { ...s[key], jour: v } }))} suffix="€" width="100%" />
+                      </Champ>
+                      <div style={{ fontSize: 12, color: MUTED, marginTop: 8 }}>Demi-journée (jour ÷ 2 × 1,2) : <b style={{ color: INK }}>{euros((t.jour / 2) * 1.2)}</b></div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3" style={{ fontSize: 11.5, color: MUTED }}>
+                  Les heures travaillées par jour se règlent par devis (onglet Chiffrage → Affaire), puisqu'elles peuvent différer d'un chiffrage à l'autre.
+                </div>
+              </Chapitre>
+
+              <Chapitre titre="Majorations (jour d'intervention)" resume={Object.values(majorations).map((m) => m.coef).join(" · ")} pad>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {Object.entries(majorations).map(([key, m]) => (
+                    <Champ key={key} label={m.label}>
+                      <NumberField value={m.coef} onChange={(v) => setMajorations((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" width="100%" />
+                    </Champ>
+                  ))}
+                </div>
+              </Chapitre>
+
+              <Chapitre titre="Dégressivité selon le volume" resume={degressivite.map((d) => d.coef).join(" · ")} pad>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {degressivite.map((d, i) => (
+                    <Champ key={i} label={d.label}>
+                      <NumberField value={d.coef} onChange={(v) => setDegressivite((arr) => arr.map((x, j) => (j === i ? { ...x, coef: v } : x)))} suffix="×" width="100%" />
+                    </Champ>
+                  ))}
+                </div>
+              </Chapitre>
+
+              <Chapitre titre="Coefficients contractuels" resume={`${Object.keys(coefContrat).length} coefficients`} pad>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {Object.entries(coefContrat).map(([key, c]) => (
+                    <Champ key={key} label={c.label}>
+                      <NumberField value={c.coef} onChange={(v) => setCoefContrat((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" width="100%" />
+                    </Champ>
+                  ))}
+                </div>
+              </Chapitre>
             </div>
 
-            <SectionCard title="Prix jour technicien" icon={Settings2}>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {Object.entries(tarifs).map(([key, t]) => (
-                  <div key={key} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-4">
-                    <div style={{ fontWeight: 600, color: INK, marginBottom: 10 }}>{t.label}</div>
-                    <div className="flex flex-col gap-2">
-                      <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Prix / jour</label>
-                      <NumberField value={t.jour} onChange={(v) => setTarifs((s) => ({ ...s, [key]: { ...s[key], jour: v } }))} suffix="€" width="100%" />
-                      <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Prix / demi-journée (jour ÷ 2 × 1,2)</label>
-                      <div style={{ fontSize: 13, color: INK, fontWeight: 600, padding: "5px 0" }}>{euros((t.jour / 2) * 1.2)}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4" style={{ fontSize: 11.5, color: MUTED }}>
-                Les heures travaillées par jour se règlent désormais par devis (onglet Chiffrage → Informations de l'affaire), puisqu'elles peuvent différer d'un chiffrage à l'autre.
-              </div>
-            </SectionCard>
-
-            <SectionCard title="Coefficients de majoration (jour d'intervention)" icon={Settings2}>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                {Object.entries(majorations).map(([key, m]) => (
-                  <div key={key}>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>{m.label}</label>
-                    <NumberField value={m.coef} onChange={(v) => setMajorations((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" width="100%" />
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard title="Dégressivité selon le volume d'équipements" icon={Settings2}>
-              <div className="flex flex-col gap-2">
-                {degressivite.map((d, i) => (
-                  <div key={i} className="grid grid-cols-3 gap-3 items-center">
-                    <span style={{ fontSize: 13, color: INK }}>{d.label}</span>
-                    <NumberField value={d.coef} onChange={(v) => setDegressivite((arr) => arr.map((x, j) => (j === i ? { ...x, coef: v } : x)))} suffix="×" />
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard title="Coefficients contractuels" icon={Settings2}>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {Object.entries(coefContrat).map(([key, c]) => (
-                  <div key={key} className="flex items-center justify-between gap-3">
-                    <span style={{ fontSize: 13, color: INK }}>{c.label}</span>
-                    <NumberField value={c.coef} onChange={(v) => setCoefContrat((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" />
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard
-              title="Catalogue équipements — temps par niveau de prestation"
-              subtitle="Niveau 1-2 = temps simple + préparation, Niveau 3-4 = temps complexe + préparation, Niveau 1-4 = tout. Prix de revient = (heures du niveau ÷ heures/jour) × tarif jour + amortissement"
-              icon={ClipboardList}
-            >
-              <div className="flex flex-col gap-6">
-                {Object.entries(catalogueTemps).map(([key, cat]) => (
-                  <div key={key}>
-                    <div style={{ fontWeight: 600, color: INK, fontSize: 13 }}>{cat.label}</div>
-                    {cat.marquesRef && <div style={{ fontSize: 11.5, color: MUTED, marginBottom: 8 }}>{cat.marquesRef}</div>}
-                    <div className="flex flex-col gap-3 mt-2">
-                      {cat.items.map((item, i) => {
-                        const heuresDefaut = heuresPourNiveau(item, item.niveauDefaut || "complet");
-                        const prixRevient = (heuresDefaut / (affaire.heuresJour || 7)) * tarifs.expert.jour + item.amort;
-                        const majItem = (patch) =>
-                          setCatalogueTemps((s) => ({ ...s, [key]: { ...s[key], items: s[key].items.map((it, j) => (j === i ? { ...it, ...patch } : it)) } }));
-                        return (
-                          <div key={item.id} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
-                            <div style={{ fontSize: 13.5, fontWeight: 600, color: INK, marginBottom: 10 }}>{item.label}</div>
-                            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Simple (1-2)</label>
-                                <NumberField value={item.heuresSimple} onChange={(v) => majItem({ heuresSimple: v })} suffix="h" width="100%" />
-                              </div>
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Complexe (3-4)</label>
-                                <NumberField value={item.heuresComplexe} onChange={(v) => majItem({ heuresComplexe: v })} suffix="h" width="100%" />
-                              </div>
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Préparation</label>
-                                <NumberField value={item.heuresPrepa} onChange={(v) => majItem({ heuresPrepa: v })} suffix="h" width="100%" />
-                              </div>
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Amortissement</label>
-                                <NumberField value={item.amort} onChange={(v) => majItem({ amort: v })} suffix="€" width="100%" />
-                              </div>
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Niveau par défaut</label>
-                                <Select
-                                  value={item.niveauDefaut || "complet"}
-                                  onChange={(v) => majItem({ niveauDefaut: v })}
-                                  options={Object.entries(NIVEAUX_PRESTATION).map(([k, label]) => ({ value: k, label }))}
-                                />
-                              </div>
-                              <div>
-                                <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Prix de revient (défaut)</label>
-                                <div style={{ fontSize: 15, fontWeight: 700, color: INK, fontVariantNumeric: "tabular-nums", padding: "5px 0" }}>{euros(prixRevient)}</div>
-                              </div>
-                            </div>
+            <div className="flex flex-col gap-3">
+              <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>Catalogue équipements — temps par niveau de prestation</div>
+              <div style={{ fontSize: 11.5, color: MUTED }}>Niveau 1-2 = temps simple + préparation, Niveau 3-4 = temps complexe + préparation, Niveau 1-4 = tout. Prix de revient = (heures du niveau ÷ heures/jour) × tarif jour + amortissement.</div>
+              {Object.entries(catalogueTemps).map(([key, cat]) => (
+                <Chapitre key={key} titre={cat.label} compte={`${cat.items.length} équipements`} pad>
+                  {cat.marquesRef && <div style={{ fontSize: 11.5, color: MUTED, marginBottom: 8 }}>{cat.marquesRef}</div>}
+                  <div className="flex flex-col gap-3">
+                    {cat.items.map((item, i) => {
+                      const heuresDefaut = heuresPourNiveau(item, item.niveauDefaut || "complet");
+                      const prixRevient = (heuresDefaut / (affaire.heuresJour || 7)) * tarifs.expert.jour + item.amort;
+                      const majItem = (patch) =>
+                        setCatalogueTemps((s) => ({ ...s, [key]: { ...s[key], items: s[key].items.map((it, j) => (j === i ? { ...it, ...patch } : it)) } }));
+                      return (
+                        <div key={item.id} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
+                          <div className="flex items-baseline justify-between gap-2 mb-2">
+                            <div style={{ fontSize: 13.5, fontWeight: 600, color: INK, minWidth: 0 }}>{item.label}</div>
+                            <div style={{ fontSize: 14, fontWeight: 700, color: INK, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }} title="Prix de revient (défaut)">{euros(prixRevient)}</div>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="grid grid-cols-3 gap-x-2 gap-y-2">
+                            <Champ label="Simple (1-2)"><NumberField value={item.heuresSimple} onChange={(v) => majItem({ heuresSimple: v })} suffix="h" width="100%" /></Champ>
+                            <Champ label="Complexe (3-4)"><NumberField value={item.heuresComplexe} onChange={(v) => majItem({ heuresComplexe: v })} suffix="h" width="100%" /></Champ>
+                            <Champ label="Préparation"><NumberField value={item.heuresPrepa} onChange={(v) => majItem({ heuresPrepa: v })} suffix="h" width="100%" /></Champ>
+                            <Champ label="Amortissement"><NumberField value={item.amort} onChange={(v) => majItem({ amort: v })} suffix="€" width="100%" /></Champ>
+                            <Champ label="Niveau par défaut" style={{ gridColumn: "span 2" }}>
+                              <Select
+                                value={item.niveauDefaut || "complet"}
+                                onChange={(v) => majItem({ niveauDefaut: v })}
+                                options={Object.entries(NIVEAUX_PRESTATION).map(([k, label]) => ({ value: k, label }))}
+                              />
+                            </Champ>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
-            </SectionCard>
+                </Chapitre>
+              ))}
+            </div>
 
-            <SectionCard title="Catalogue — composants & sous-traitance (coefficient sur prix d'achat)" icon={ClipboardList}>
-              <div className="flex flex-col gap-5">
-                {Object.entries(catalogueCoef).map(([key, cat]) => (
-                  <div key={key}>
-                    <div style={{ fontWeight: 600, color: INK, fontSize: 13, marginBottom: 8 }}>{cat.label}</div>
-                    <div className="flex flex-col gap-1.5">
-                      {cat.categories.map((c, i) => (
-                        <div key={c.id} className="grid grid-cols-3 gap-3 items-center">
-                          <span style={{ fontSize: 13, color: INK, gridColumn: "span 2" }}>{c.label}</span>
+            <div className="flex flex-col gap-3">
+              <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>Composants & sous-traitance (coefficient sur prix d'achat)</div>
+              {Object.entries(catalogueCoef).map(([key, cat]) => (
+                <Chapitre key={key} titre={cat.label} compte={`${cat.categories.length} lignes`} pad>
+                  <div className="flex flex-col gap-2">
+                    {cat.categories.map((c, i) => (
+                      <div key={c.id} className="flex items-center justify-between gap-3">
+                        <span style={{ fontSize: 13, color: INK, flex: 1, minWidth: 0 }}>{c.label}</span>
+                        <div style={{ width: 110, flexShrink: 0 }}>
                           <NumberField
                             value={c.coef}
                             onChange={(v) => setCatalogueCoef((s) => ({ ...s, [key]: { ...s[key], categories: s[key].categories.map((x, j) => (j === i ? { ...x, coef: v } : x)) } }))}
                             suffix="×"
+                            width="100%"
                           />
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard title="Analyses d'huile, TGBT, Batteries & Onduleurs (prix directs)" icon={ClipboardList}>
-              <div className="flex flex-col gap-5">
-                {Object.entries(catalogueDirect).map(([key, cat]) => (
-                  <div key={key}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div style={{ fontWeight: 600, color: INK, fontSize: 13 }}>{cat.label}</div>
-                      <button onClick={() => ajouterLigneCatalogueDirect(key)} className="flex items-center gap-1 text-xs font-medium" style={{ color: INK_2 }}>
-                        <Plus size={13} /> Ajouter une ligne
-                      </button>
-                    </div>
-                    {key === "batteries" ? (
-                      <div className="flex flex-col gap-1.5">
-                        <div className="grid grid-cols-6 gap-2" style={{ fontSize: 10.5, color: MUTED, textTransform: "uppercase" }}>
-                          <span></span>
-                          <span>Prix d'achat</span>
-                          <span>Coefficient</span>
-                          <span colSpan={2}>Prix de vente</span>
-                          <span></span>
-                        </div>
-                        {cat.items.map((item) => {
-                          const majBatterie = (patch) =>
-                            setCatalogueDirect((s) => ({
-                              ...s,
-                              batteries: {
-                                ...s.batteries,
-                                items: s.batteries.items.map((it) => {
-                                  if (it.id !== item.id) return it;
-                                  const next = { ...it, ...patch };
-                                  next.prix = next.prixAchat * next.coef;
-                                  return next;
-                                }),
-                              },
-                            }));
-                          return (
-                            <div key={item.id} className="grid grid-cols-6 gap-2 items-center">
-                              <TextField value={item.label} onChange={(v) => renommerLigneCatalogueDirect(key, item.id, v)} />
-                              <NumberField value={item.prixAchat} onChange={(v) => majBatterie({ prixAchat: v })} suffix="€" width="100%" />
-                              <NumberField value={item.coef} onChange={(v) => majBatterie({ coef: v })} suffix="×" width="100%" />
-                              <span style={{ fontSize: 13, fontWeight: 600, color: INK, fontVariantNumeric: "tabular-nums", gridColumn: "span 2" }}>{euros(item.prix)}</span>
-                              <button onClick={() => supprimerLigneCatalogueDirect(key, item.id)} style={{ color: "#B0473E" }} className="flex justify-end">
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          );
-                        })}
                       </div>
-                    ) : (
-                      <div className="flex flex-col gap-1.5">
-                        {cat.items.map((item) => (
-                          <div key={item.id} className="grid grid-cols-4 gap-3 items-center">
-                            <div style={{ gridColumn: "span 2" }}>
+                    ))}
+                  </div>
+                </Chapitre>
+              ))}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>Analyses d'huile, TGBT, Batteries & Onduleurs (prix directs)</div>
+              {Object.entries(catalogueDirect).map(([key, cat]) => (
+                <Chapitre key={key} titre={cat.label} compte={`${cat.items.length} lignes`} pad>
+                  <div className="flex flex-col gap-2.5">
+                    {cat.items.map((item) => {
+                      const majBatterie = (patch) =>
+                        setCatalogueDirect((s) => ({
+                          ...s,
+                          batteries: {
+                            ...s.batteries,
+                            items: s.batteries.items.map((it) => {
+                              if (it.id !== item.id) return it;
+                              const next = { ...it, ...patch };
+                              next.prix = next.prixAchat * next.coef;
+                              return next;
+                            }),
+                          },
+                        }));
+                      return (
+                        <div key={item.id} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
+                          <div className="flex items-center gap-2">
+                            <div style={{ flex: 1, minWidth: 0 }}>
                               <TextField value={item.label} onChange={(v) => renommerLigneCatalogueDirect(key, item.id, v)} />
                             </div>
-                            <NumberField
-                              value={item.prix}
-                              onChange={(v) =>
-                                setCatalogueDirect((s) => ({ ...s, [key]: { ...s[key], items: s[key].items.map((it) => (it.id === item.id ? { ...it, prix: v } : it)) } }))
-                              }
-                              suffix="€"
-                            />
-                            <button onClick={() => supprimerLigneCatalogueDirect(key, item.id)} style={{ color: "#B0473E" }} className="flex justify-end">
-                              <Trash2 size={14} />
+                            <button onClick={() => supprimerLigneCatalogueDirect(key, item.id)} aria-label="Supprimer la ligne" style={{ color: "#B0473E", width: 44, height: 44 }} className="flex items-center justify-center shrink-0">
+                              <Trash2 size={17} />
                             </button>
                           </div>
-                        ))}
+                          {key === "batteries" ? (
+                            <div className="grid grid-cols-3 gap-2 mt-2">
+                              <Champ label="Prix d'achat"><NumberField value={item.prixAchat} onChange={(v) => majBatterie({ prixAchat: v })} suffix="€" width="100%" /></Champ>
+                              <Champ label="Coefficient"><NumberField value={item.coef} onChange={(v) => majBatterie({ coef: v })} suffix="×" width="100%" /></Champ>
+                              <Champ label="Prix de vente"><div style={{ fontSize: 15, fontWeight: 700, color: INK, fontVariantNumeric: "tabular-nums", minHeight: 38, display: "flex", alignItems: "center" }}>{euros(item.prix)}</div></Champ>
+                            </div>
+                          ) : (
+                            <div className="mt-2" style={{ maxWidth: 200 }}>
+                              <Champ label="Prix">
+                                <NumberField
+                                  value={item.prix}
+                                  onChange={(v) =>
+                                    setCatalogueDirect((s) => ({ ...s, [key]: { ...s[key], items: s[key].items.map((it) => (it.id === item.id ? { ...it, prix: v } : it)) } }))
+                                  }
+                                  suffix="€"
+                                  width="100%"
+                                />
+                              </Champ>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <button onClick={() => ajouterLigneCatalogueDirect(key)} className="flex items-center justify-center gap-1.5 text-sm font-medium rounded-lg border-2 border-dashed" style={{ minHeight: 44, borderColor: LINE, color: INK_2 }}>
+                      <Plus size={15} /> Ajouter une ligne
+                    </button>
+                  </div>
+                </Chapitre>
+              ))}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>FirePro</div>
+              <Chapitre titre="Classes de feu (densité DAD, g/m³)" resume={`${fireproClasses.length} classes`} pad>
+                <div style={{ fontSize: 11.5, color: MUTED, marginBottom: 8 }}>Masse nécessaire = volume × DAD × coef. remplissage × coef. confinement</div>
+                <div className="flex flex-col gap-2">
+                  {fireproClasses.map((c, i) => (
+                    <div key={c.id} className="flex items-center justify-between gap-3">
+                      <span style={{ fontSize: 13, color: INK, flex: 1, minWidth: 0 }}>{c.label}</span>
+                      <div style={{ width: 130, flexShrink: 0 }}>
+                        <NumberField value={c.dad} onChange={(v) => setFireproClasses((arr) => arr.map((x, j) => (j === i ? { ...x, dad: v } : x)))} suffix="g/m³" width="100%" />
                       </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard title="FirePro — Classes de feu (densité DAD, g/m³)" subtitle="Masse nécessaire = volume × DAD × coef. remplissage × coef. confinement" icon={Flame}>
-              <div className="flex flex-col gap-1.5">
-                {fireproClasses.map((c, i) => (
-                  <div key={c.id} className="grid grid-cols-3 gap-3 items-center">
-                    <span style={{ fontSize: 13, color: INK, gridColumn: "span 2" }}>{c.label}</span>
-                    <NumberField value={c.dad} onChange={(v) => setFireproClasses((arr) => arr.map((x, j) => (j === i ? { ...x, dad: v } : x)))} suffix="g/m³" />
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard title="FirePro — Coefficients de confinement" icon={Flame}>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {Object.entries(fireproConfinement).map(([key, c]) => (
-                  <div key={key}>
-                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>{c.label}</label>
-                    <NumberField value={c.coef} onChange={(v) => setFireproConfinement((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" width="100%" />
-                  </div>
-                ))}
-              </div>
-            </SectionCard>
-
-            <SectionCard
-              title="FirePro — Générateurs (désignation, masse, prix)"
-              icon={Flame}
-              right={
-                <button onClick={ajouterGenerateurFirePro} className="flex items-center gap-1 text-xs font-medium" style={{ color: INK_2 }}>
-                  <Plus size={13} /> Ajouter un générateur
-                </button>
-              }
-            >
-              <div className="overflow-x-auto">
-                <div className="flex flex-col gap-1.5">
-                  <div className="grid grid-cols-5 gap-3" style={{ fontSize: 10.5, color: MUTED, textTransform: "uppercase" }}>
-                    <span style={{ gridColumn: "span 2" }}></span>
-                    <span>Masse (g)</span>
-                    <span>Prix (€)</span>
-                    <span></span>
-                  </div>
-                  {fireproGenerateurs.map((g) => (
-                    <div key={g.id} className="grid grid-cols-5 gap-3 items-center">
-                      <div style={{ gridColumn: "span 2" }}>
-                        <TextField value={g.label} onChange={(v) => renommerGenerateurFirePro(g.id, v)} />
-                      </div>
-                      <NumberField value={g.masse} onChange={(v) => majMasseGenerateurFirePro(g.id, v)} width="100%" />
-                      <NumberField value={g.prix} onChange={(v) => setFireproGenerateurs((arr) => arr.map((x) => (x.id === g.id ? { ...x, prix: v } : x)))} suffix="€" width="100%" />
-                      <button onClick={() => supprimerGenerateurFirePro(g.id)} style={{ color: "#B0473E" }} className="flex justify-end">
-                        <Trash2 size={14} />
-                      </button>
                     </div>
                   ))}
                 </div>
-              </div>
-            </SectionCard>
+              </Chapitre>
 
-            <SectionCard title="FirePro — Centrales, détection, relayage, fixations, main d'œuvre" icon={Flame}>
-              <div className="flex flex-col gap-5">
-                {Object.entries(fireproAccessoires).map(([famId, fam]) => (
-                  <div key={famId}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div style={{ fontWeight: 600, color: INK, fontSize: 13 }}>{fam.label}</div>
-                      <button onClick={() => ajouterAccessoireFirePro(famId)} className="flex items-center gap-1 text-xs font-medium" style={{ color: INK_2 }}>
-                        <Plus size={13} /> Ajouter une ligne
-                      </button>
+              <Chapitre titre="Coefficients de confinement" resume={Object.values(fireproConfinement).map((c) => c.coef).join(" · ")} pad>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {Object.entries(fireproConfinement).map(([key, c]) => (
+                    <Champ key={key} label={c.label}>
+                      <NumberField value={c.coef} onChange={(v) => setFireproConfinement((s) => ({ ...s, [key]: { ...s[key], coef: v } }))} suffix="×" width="100%" />
+                    </Champ>
+                  ))}
+                </div>
+              </Chapitre>
+
+              <Chapitre titre="Générateurs (désignation, masse, prix)" compte={`${fireproGenerateurs.length} modèles`} pad>
+                <div className="flex flex-col gap-2.5">
+                  {fireproGenerateurs.map((g) => (
+                    <div key={g.id} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
+                      <div className="flex items-center gap-2">
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <TextField value={g.label} onChange={(v) => renommerGenerateurFirePro(g.id, v)} />
+                        </div>
+                        <button onClick={() => supprimerGenerateurFirePro(g.id)} aria-label="Supprimer le générateur" style={{ color: "#B0473E", width: 44, height: 44 }} className="flex items-center justify-center shrink-0">
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 mt-2" style={{ maxWidth: 360 }}>
+                        <Champ label="Masse"><NumberField value={g.masse} onChange={(v) => majMasseGenerateurFirePro(g.id, v)} suffix="g" width="100%" /></Champ>
+                        <Champ label="Prix"><NumberField value={g.prix} onChange={(v) => setFireproGenerateurs((arr) => arr.map((x) => (x.id === g.id ? { ...x, prix: v } : x)))} suffix="€" width="100%" /></Champ>
+                      </div>
                     </div>
-                    <div className="flex flex-col gap-1.5">
-                      {fam.items.map((item) => (
-                        <div key={item.id} className="grid grid-cols-4 gap-3 items-center">
-                          <div style={{ gridColumn: "span 2" }}>
+                  ))}
+                  <button onClick={ajouterGenerateurFirePro} className="flex items-center justify-center gap-1.5 text-sm font-medium rounded-lg border-2 border-dashed" style={{ minHeight: 44, borderColor: LINE, color: INK_2 }}>
+                    <Plus size={15} /> Ajouter un générateur
+                  </button>
+                </div>
+              </Chapitre>
+
+              {Object.entries(fireproAccessoires).map(([famId, fam]) => (
+                <Chapitre key={famId} titre={fam.label} compte={`${fam.items.length} lignes`} pad>
+                  <div className="flex flex-col gap-2.5">
+                    {fam.items.map((item) => (
+                      <div key={item.id} style={{ border: `1px solid ${LINE}`, borderRadius: 8 }} className="p-3">
+                        <div className="flex items-center gap-2">
+                          <div style={{ flex: 1, minWidth: 0 }}>
                             <TextField value={item.label} onChange={(v) => renommerAccessoireFirePro(famId, item.id, v)} />
                           </div>
-                          <NumberField
-                            value={item.prix}
-                            onChange={(v) =>
-                              setFireproAccessoires((s) => ({ ...s, [famId]: { ...s[famId], items: s[famId].items.map((it) => (it.id === item.id ? { ...it, prix: v } : it)) } }))
-                            }
-                            suffix="€"
-                            width="100%"
-                          />
-                          <button onClick={() => supprimerAccessoireFirePro(famId, item.id)} style={{ color: "#B0473E" }} className="flex justify-end">
-                            <Trash2 size={14} />
+                          <button onClick={() => supprimerAccessoireFirePro(famId, item.id)} aria-label="Supprimer la ligne" style={{ color: "#B0473E", width: 44, height: 44 }} className="flex items-center justify-center shrink-0">
+                            <Trash2 size={17} />
                           </button>
                         </div>
-                      ))}
-                    </div>
+                        <div className="mt-2" style={{ maxWidth: 200 }}>
+                          <Champ label="Prix">
+                            <NumberField
+                              value={item.prix}
+                              onChange={(v) =>
+                                setFireproAccessoires((s) => ({ ...s, [famId]: { ...s[famId], items: s[famId].items.map((it) => (it.id === item.id ? { ...it, prix: v } : it)) } }))
+                              }
+                              suffix="€"
+                              width="100%"
+                            />
+                          </Champ>
+                        </div>
+                      </div>
+                    ))}
+                    <button onClick={() => ajouterAccessoireFirePro(famId)} className="flex items-center justify-center gap-1.5 text-sm font-medium rounded-lg border-2 border-dashed" style={{ minHeight: 44, borderColor: LINE, color: INK_2 }}>
+                      <Plus size={15} /> Ajouter une ligne
+                    </button>
                   </div>
-                ))}
-              </div>
-            </SectionCard>
+                </Chapitre>
+              ))}
+            </div>
           </>
         )}
       </div>
