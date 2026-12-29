@@ -8,7 +8,7 @@ import { auth, db } from "./firebase.js";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
   Plus, Trash2, Pencil, Copy, ArrowRightLeft, Printer, X, Check, AlertTriangle,
-  ChevronLeft, ChevronDown, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator
+  ChevronLeft, ChevronDown, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator, MoreHorizontal
 } from "lucide-react";
 
 /* ---------------------------------------------------------------------- */
@@ -2520,6 +2520,122 @@ function StatusMenu({ statut, options, onChange, demanderConfirmation }) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Vue mobile : détection d'écran étroit, menu « ⋯ », carte de liste       */
+/* ---------------------------------------------------------------------- */
+
+// Vrai sous ~900 px (téléphone, iPad en portrait). Le tableau reste utilisé au-delà.
+function useEcranEtroit(seuil = 900) {
+  const requete = `(max-width: ${seuil - 1}px)`;
+  const lire = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia(requete).matches : false);
+  const [etroit, setEtroit] = useState(lire);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia(requete);
+    const maj = () => setEtroit(mq.matches);
+    maj();
+    if (mq.addEventListener) mq.addEventListener("change", maj); else mq.addListener(maj);
+    return () => { if (mq.removeEventListener) mq.removeEventListener("change", maj); else mq.removeListener(maj); };
+  }, [requete]);
+  return etroit;
+}
+
+// Menu « ⋯ » : liste d'actions { label, icon, onClick, danger, disabled }.
+function MenuActions({ items }) {
+  const [pos, setPos] = useState(null);
+  const bouton = useRef(null);
+  useEffect(() => {
+    if (!pos) return;
+    const fermer = () => setPos(null);
+    window.addEventListener("scroll", fermer, true);
+    window.addEventListener("resize", fermer);
+    return () => { window.removeEventListener("scroll", fermer, true); window.removeEventListener("resize", fermer); };
+  }, [pos]);
+  const ouvrir = (e) => {
+    e.stopPropagation();
+    if (pos) { setPos(null); return; }
+    const r = bouton.current.getBoundingClientRect();
+    const hauteur = items.length * 48 + 12;
+    const enBas = r.bottom + hauteur < window.innerHeight;
+    setPos({ left: Math.max(8, Math.min(r.right - 208, window.innerWidth - 216)), top: enBas ? r.bottom + 4 : Math.max(8, r.top - hauteur - 4) });
+  };
+  return (
+    <>
+      <button ref={bouton} type="button" onClick={ouvrir} aria-label="Plus d'actions" title="Plus d'actions" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 active:bg-slate-100">
+        <MoreHorizontal size={20} />
+      </button>
+      {pos && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={(e) => { e.stopPropagation(); setPos(null); }} />
+          <div className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-lg py-1 w-52" style={{ left: pos.left, top: pos.top }}>
+            {items.map((it) => {
+              const Icone = it.icon;
+              return (
+                <button
+                  key={it.label}
+                  type="button"
+                  disabled={it.disabled}
+                  onClick={(e) => { e.stopPropagation(); setPos(null); it.onClick(); }}
+                  className={`w-full min-h-[48px] flex items-center gap-3 px-4 text-left text-sm disabled:opacity-30 ${it.danger ? "text-red-600 active:bg-red-50" : "text-slate-700 active:bg-slate-100"}`}
+                >
+                  {Icone && <Icone size={17} />} {it.label}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// Bouton d'action carré de 44 px pour les cartes mobiles.
+function BtnIcone({ title, onClick, disabled, children }) {
+  return (
+    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 active:bg-slate-100 disabled:opacity-30">
+      {children}
+    </button>
+  );
+}
+
+// Carte d'un document dans une liste (devis, facture, commande) sur écran étroit.
+function CarteDoc({ numero, complement, total, ligne2, ligne3, actions, onOpen }) {
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-3">
+      <div onClick={onOpen} className="cursor-pointer">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-medium text-slate-800 whitespace-nowrap">
+            {numero}
+            {complement && <span className="ml-1.5 text-[10px] font-normal text-slate-400 align-middle">{complement}</span>}
+          </span>
+          <span className="font-medium text-slate-800 whitespace-nowrap">{total}</span>
+        </div>
+        {ligne2 && <div className="text-[13px] text-slate-600 mt-0.5 break-words">{ligne2}</div>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs text-slate-500">{ligne3}</div>
+      <div className="flex items-center gap-1.5 mt-3">{actions}</div>
+    </div>
+  );
+}
+
+// Pastille « facturé » d'un devis : une seule ligne, texte court sur écran étroit.
+function PastilleFacturation({ ef, court }) {
+  if (!ef || ef.nb === 0) return null;
+  const fmt0 = (n) => Math.round(n).toLocaleString("fr-FR");
+  const texte = court
+    ? `${ef.complet ? "Facturé" : "Facturé en partie"} ${fmt0(ef.facture)} / ${fmt0(ef.total)} €`
+    : `${ef.complet ? "Facturé" : "Facturé en partie"} · ${ef.nb} facture${ef.nb > 1 ? "s" : ""} · ${money(ef.facture)} / ${money(ef.total)} HT`;
+  return (
+    <span
+      title={ef.liees.map((f) => `${f.numero}${f.type ? " (" + f.type + ")" : ""} — ${money(ef.ht(f))} HT`).join("\n")}
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-[11px] leading-none px-2 py-1 rounded-full border ${ef.complet ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-amber-50 text-amber-700 border-amber-300"}`}
+    >
+      <Receipt size={12} className="shrink-0" />
+      {texte}
+    </span>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
 /* Storage layer                                                          */
 /* ---------------------------------------------------------------------- */
 
@@ -4741,6 +4857,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
   useEffect(() => { if (chiffragePrefill) clearChiffragePrefill(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [query, setQuery] = useState("");
   const [converting, setConverting] = useState(null); // devis being converted
+  const etroit = useEcranEtroit();
 
   // Action demandée depuis le tableau de bord (modifier / facturer un devis)
   useEffect(() => {
@@ -4847,6 +4964,49 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
         <ConvertModal devis={converting} etat={etatFacturation(converting, facturesList, settings)} onCancel={() => setConverting(null)} onConfirm={doConvert} />
       )}
 
+      {etroit ? (
+        <div className="space-y-2.5">
+          {filtered.map((d) => {
+            const t = computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings));
+            const cl = clients.find((c) => c.id === d.clientId);
+            const ef = etatFacturation(d, facturesList, settings);
+            return (
+              <CarteDoc
+                key={d.id}
+                numero={d.numero}
+                total={money(t.ttc)}
+                ligne2={clientName(d.clientId)}
+                onOpen={() => setEditing(d)}
+                ligne3={
+                  <>
+                    <span>{fmtDate(d.date)}</span>
+                    <StatusMenu statut={d.statut} options={DEVIS_STATUTS} onChange={(nv) => saveDevisList(devisList.map((x) => (x.id === d.id ? { ...x, statut: nv } : x)))} />
+                    <PastilleFacturation ef={ef} court />
+                  </>
+                }
+                actions={
+                  <>
+                    <button
+                      onClick={() => setConverting(d)}
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap"
+                    >
+                      <ArrowRightLeft size={16} /> Facturer
+                    </button>
+                    <BtnIcone title={cl?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce client"} disabled={!cl?.email} onClick={() => { window.location.href = buildMailtoLink(d, cl, settings, "devis"); }}><Mail size={18} /></BtnIcone>
+                    <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("devis", d)}><Printer size={18} /></BtnIcone>
+                    <MenuActions items={[
+                      { label: "Modifier", icon: Pencil, onClick: () => setEditing(d) },
+                      { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
+                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
+                    ]} />
+                  </>
+                }
+              />
+            );
+          })}
+          {filtered.length === 0 && <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-400 text-sm">Aucun devis pour le moment.</div>}
+        </div>
+      ) : (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -4877,15 +5037,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
                     {(() => {
                       const ef = etatFacturation(d, facturesList, settings);
                       if (ef.nb === 0) return null;
-                      return (
-                        <div
-                          title={ef.liees.map((f) => `${f.numero}${f.type ? " (" + f.type + ")" : ""} — ${money(ef.ht(f))} HT`).join("\n")}
-                          className={`mt-1 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${ef.complet ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-amber-50 text-amber-700 border-amber-300"}`}
-                        >
-                          <Receipt size={11} />
-                          {ef.complet ? "Facturé" : "Facturé en partie"} · {ef.nb} facture{ef.nb > 1 ? "s" : ""} · {money(ef.facture)} / {money(ef.total)} HT
-                        </div>
-                      );
+                      return <div className="mt-1"><PastilleFacturation ef={ef} /></div>;
                     })()}
                   </td>
                   <td className="px-4 py-2.5 text-right font-medium text-slate-800">{money(t.ttc)}</td>
@@ -4919,6 +5071,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
         </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -5009,6 +5162,8 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
     setEditing(null);
   };
 
+  const etroit = useEcranEtroit();
+
   const remove = (id) => {
     if (!confirm("Supprimer cette facture ?")) return;
     saveFacturesList(facturesList.filter((f) => f.id !== id));
@@ -5044,6 +5199,65 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
         <Btn variant="primary" onClick={() => setEditing("new")}><Plus size={15} /> Nouvelle facture</Btn>
       </div>
 
+      {etroit ? (
+        <div className="space-y-2.5">
+          {filtered.map((f) => {
+            const t = computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings));
+            const st = effectiveStatut(f);
+            const cl = clients.find((c) => c.id === f.clientId);
+            return (
+              <CarteDoc
+                key={f.id}
+                numero={f.numero}
+                complement={f.type && f.type !== "Complète" ? `(${f.type})` : ""}
+                total={money(t.ttc)}
+                ligne2={clientName(f.clientId)}
+                onOpen={() => setEditing(f)}
+                ligne3={
+                  <>
+                    <span>Éch. {fmtDate(f.echeance)}</span>
+                    <StatusMenu
+                      statut={st}
+                      options={FACTURE_STATUTS}
+                      demanderConfirmation={(ancien, nouveau) =>
+                        nouveau === "Payée" ? `Marquer la facture ${f.numero} comme payée ?`
+                          : ancien === "Payée" ? `La facture ${f.numero} n'est plus « payée » : la date de paiement sera effacée. Continuer ?` : ""}
+                      onChange={(nv) =>
+                        saveFacturesList(facturesList.map((x) => (x.id === f.id
+                          ? { ...x, statut: nv, datePaiement: nv === "Payée" ? x.datePaiement || today() : "" }
+                          : x)))}
+                    />
+                    {st === "Payée" && f.datePaiement && <span className="text-[11px] text-slate-400">payée le {fmtDate(f.datePaiement)}</span>}
+                  </>
+                }
+                actions={
+                  <>
+                    {st !== "Payée" ? (
+                      <button
+                        onClick={() => { if (confirm(`Marquer la facture ${f.numero} comme payée ?`)) markPaid(f); }}
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap"
+                      >
+                        <CircleDollarSign size={16} /> Marquer payée
+                      </button>
+                    ) : (
+                      <button onClick={() => setEditing(f)} className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap">
+                        <Pencil size={16} /> Modifier
+                      </button>
+                    )}
+                    <BtnIcone title={cl?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce client"} disabled={!cl?.email} onClick={() => { window.location.href = buildMailtoLink(f, cl, settings, "facture"); }}><Mail size={18} /></BtnIcone>
+                    <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("facture", f)}><Printer size={18} /></BtnIcone>
+                    <MenuActions items={[
+                      ...(st !== "Payée" ? [{ label: "Modifier", icon: Pencil, onClick: () => setEditing(f) }] : []),
+                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(f.id) },
+                    ]} />
+                  </>
+                }
+              />
+            );
+          })}
+          {filtered.length === 0 && <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-400 text-sm">Aucune facture pour le moment.</div>}
+        </div>
+      ) : (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -5114,6 +5328,7 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
         </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -5315,6 +5530,8 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
     setEditing(null);
   };
 
+  const etroit = useEcranEtroit();
+
   const remove = (id) => {
     if (!confirm("Supprimer cette commande ?")) return;
     saveCommandesList(commandesList.filter((d) => d.id !== id));
@@ -5352,6 +5569,49 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
         <Btn variant="primary" onClick={() => setEditing("new")}><Plus size={15} /> Nouvelle commande</Btn>
       </div>
 
+      {etroit ? (
+        <div className="space-y-2.5">
+          {filtered.map((d) => {
+            const t = computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings));
+            const fo = fournisseurs.find((f) => f.id === d.fournisseurId);
+            const ch = chantierLabel(d);
+            return (
+              <CarteDoc
+                key={d.id}
+                numero={d.numero}
+                total={money(t.ttc)}
+                ligne2={<>{fournisseurName(d.fournisseurId)}{ch && ch !== "—" ? <span className="text-slate-400"> · {ch}</span> : null}</>}
+                onOpen={() => setEditing(d)}
+                ligne3={
+                  <>
+                    <span>{fmtDate(d.date)}</span>
+                    <StatusMenu
+                      statut={d.statut}
+                      options={COMMANDE_STATUTS}
+                      demanderConfirmation={(ancien, nouveau) => (nouveau === "Annulée" ? `Annuler la commande ${d.numero} ?` : "")}
+                      onChange={(nv) => saveCommandesList(commandesList.map((x) => (x.id === d.id ? { ...x, statut: nv } : x)))}
+                    />
+                  </>
+                }
+                actions={
+                  <>
+                    <button onClick={() => setEditing(d)} className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap">
+                      <Pencil size={16} /> Modifier
+                    </button>
+                    <BtnIcone title={fo?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce fournisseur"} disabled={!fo?.email} onClick={() => { window.location.href = buildMailtoLink(d, fo, settings, "commande"); }}><Mail size={18} /></BtnIcone>
+                    <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("commande", d)}><Printer size={18} /></BtnIcone>
+                    <MenuActions items={[
+                      { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
+                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
+                    ]} />
+                  </>
+                }
+              />
+            );
+          })}
+          {filtered.length === 0 && <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-400 text-sm">Aucune commande pour le moment.</div>}
+        </div>
+      ) : (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -5408,6 +5668,7 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
         </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
