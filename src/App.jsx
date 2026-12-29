@@ -4293,7 +4293,12 @@ function DevisForm({ initial, prefill, clients, catalog, devisList, settings, on
     const cl = clients.find((c) => c.id === prefill.clientId);
     const withClient = cl ? { ...base, clientId: cl.id, adresses: applyClientDefaults(null, cl) } : base;
     const merged = applyChiffrageToDoc(withClient, prefill);
-    return { ...merged, objet: prefill.objet || merged.objet, chiffrageRef: prefill.reference || "" };
+    // Le devis reprend le numéro du chiffrage s'il suit la numérotation des devis et s'il est libre.
+    const prefixeNum = String(merged.numero || "").replace(/\d+$/, "");
+    const refChiffrage = String(prefill.reference || "").trim();
+    const numeroLibre = refChiffrage && prefixeNum && refChiffrage.startsWith(prefixeNum) && /^\d+$/.test(refChiffrage.slice(prefixeNum.length))
+      && !devisList.some((d) => String(d.numero || "").trim().toLowerCase() === refChiffrage.toLowerCase());
+    return { ...merged, numero: numeroLibre ? refChiffrage : merged.numero, objet: prefill.objet || merged.objet, chiffrageRef: prefill.reference || "" };
     })()
   );
 
@@ -4852,7 +4857,16 @@ function etatFacturation(devis, facturesList, settings) {
 }
 
 function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, settings, facturesList, saveFacturesList, openPreview, pendingAction, clearPendingAction, chiffragePrefill, clearChiffragePrefill }) {
-  const [editing, setEditing] = useState(chiffragePrefill ? "new" : null); // null | 'new' | devis object
+  const [editing, setEditing] = useState(() => {
+    if (!chiffragePrefill) return null;
+    // Chiffrage repris d'un devis existant : on rouvre ce devis avec les lignes du chiffrage
+    // (rien n'est enregistré tant qu'on ne clique pas sur « Enregistrer »).
+    if (chiffragePrefill.majDevisId) {
+      const ex = devisList.find((d) => d.id === chiffragePrefill.majDevisId);
+      if (ex) return { ...applyChiffrageToDoc({ ...ex, lignes: [] }, chiffragePrefill), chiffrageRef: chiffragePrefill.reference || ex.chiffrageRef || "" };
+    }
+    return "new";
+  }); // null | 'new' | devis object
   const [prefill, setPrefill] = useState(chiffragePrefill || null);
   useEffect(() => { if (chiffragePrefill) clearChiffragePrefill(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [query, setQuery] = useState("");
@@ -8473,9 +8487,21 @@ export default function App() {
               key={chiffrageOuvrir ? chiffrageOuvrir.id : "libre"}
               ouvrir={chiffrageOuvrir}
               clients={clients}
+              devisExistants={devisList.map((d) => ({ id: d.id, numero: d.numero, clientId: d.clientId || "", client: clients.find((c) => c.id === d.clientId)?.societe || "" }))}
+              prochainNumero={nextNumber(devisList, settings.numPrefixDevis || "DEV", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale)}
               onCreateDevis={(raw) => {
                 const data = raw.kind === "firepro" ? buildFireProChiffrage(raw) : buildHTChiffrage(raw);
-                setChiffragePrefill({ ...data, reference: raw.reference, clientId: raw.clientId || "", objet: raw.objet || "" });
+                const ref = String(raw.reference || "").trim().toLowerCase();
+                const existant = ref ? devisList.find((d) => String(d.numero || "").trim().toLowerCase() === ref) : null;
+                let majDevisId = "";
+                if (existant) {
+                  const nbFact = facturesList.filter((f) => f.refDevisId === existant.id).length;
+                  const msg = `Le devis ${existant.numero} existe déjà.\n\nRemplacer ses lignes par celles du chiffrage ?\n(Le devis s'ouvre pour contrôle : rien n'est enregistré avant « Enregistrer ».)` +
+                    (nbFact > 0 ? `\n\nAttention : ${nbFact} facture(s) sont déjà liées à ce devis ; elles ne seront pas modifiées.` : "");
+                  if (!window.confirm(msg)) return;
+                  majDevisId = existant.id;
+                }
+                setChiffragePrefill({ ...data, reference: raw.reference, clientId: raw.clientId || "", objet: raw.objet || "", majDevisId });
                 setTab("devis");
               }}
             />

@@ -847,7 +847,7 @@ function CataloguePiecesPicker({ kind, onChoisir, onFermer }) {
   );
 }
 
-export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ouvrir }) {
+export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ouvrir, devisExistants = [], prochainNumero = "" }) {
   const [tab, setTab] = useState(ouvrir?.kind === "firepro" ? "firepro" : "chiffrage");
 
   // Sauvegarde automatique dans le navigateur : relit ce qui a été enregistré
@@ -920,15 +920,41 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   const renommerAccessoireFirePro = (famId, itemId, label) =>
     setFireproAccessoires((s) => ({ ...s, [famId]: { ...s[famId], items: trierParLabel(s[famId].items.map((it) => (it.id === itemId ? { ...it, label } : it))) } }));
 
+  // Prochain numéro libre : suit la numérotation des devis (prochainNumero fourni
+  // par l'app) et saute les références déjà prises par d'autres chiffrages.
+  function proposerNumero() {
+    const m = /^(.*?)(\d+)$/.exec(prochainNumero || "");
+    if (!m) return "";
+    const prefixe = m[1];
+    const largeur = m[2].length;
+    let n = parseInt(m[2], 10);
+    const prises = new Set(
+      [...devisList, ...fireproDevisList].map((d) => (d.reference || "").trim().toLowerCase())
+    );
+    while (prises.has((prefixe + String(n).padStart(largeur, "0")).toLowerCase())) n++;
+    return prefixe + String(n).padStart(largeur, "0");
+  }
+
+  // Reprend un devis existant : la référence devient son numéro ; client vide → rempli.
+  const reprendreDevis = (aff, setAff, id) => {
+    const d = devisExistants.find((x) => x.id === id);
+    if (!d) return;
+    setAff((a) => ({
+      ...a,
+      reference: d.numero,
+      ...(!(a.client || "").trim() ? { client: d.client || "", clientId: d.clientId || a.clientId } : {}),
+    }));
+  };
+
   // Contenu vierge d'un chiffrage — les tarifs/catalogues (ci-dessus) restent
   // partagés entre tous les chiffrages, seuls affaire/postes/lignes sont propres
   // à chaque chiffrage.
-  function devisVierge() {
+  function devisVierge(ref) {
     return {
       affaire: {
         client: "",
         site: "",
-        reference: "DEV-" + new Date().getFullYear() + "-001",
+        reference: ref || prochainNumero || "DEV-" + new Date().getFullYear() + "-001",
         contrat: "aucun",
         degressiviteActive: true,
         heuresJour: 7,
@@ -942,12 +968,12 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
 
   // Contenu vierge d'un devis FirePro — totalement indépendant du devis
   // HT/BT (référence, client, site, locaux propres).
-  function devisFireProVierge() {
+  function devisFireProVierge(ref) {
     return {
       fireproAffaire: {
         client: "",
         site: "",
-        reference: "FIR-" + new Date().getFullYear() + "-001",
+        reference: ref || prochainNumero || "FIR-" + new Date().getFullYear() + "-001",
       },
       zonesFirePro: [nouvelleZoneFirePro(1)],
       fireproCoefAjustement: 1,
@@ -1065,7 +1091,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         if (list.length === 0) {
-          const blank = devisVierge();
+          const blank = devisVierge(proposerNumero());
           const payload = { ...blank, updatedAt: Date.now() };
           const ref = await addDoc(collection(db, DEVIS_COLLECTION), payload);
           list = [{ id: ref.id, ...payload }];
@@ -1100,7 +1126,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   };
 
   const nouveauChiffrage = async () => {
-    const blank = devisVierge();
+    const blank = devisVierge(proposerNumero());
     setDevisReady(false);
     try {
       const payload = { ...blank, updatedAt: Date.now() };
@@ -1143,7 +1169,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         if (list.length === 0) {
-          const blank = devisFireProVierge();
+          const blank = devisFireProVierge(proposerNumero());
           const payload = { ...blank, updatedAt: Date.now() };
           const ref = await addDoc(collection(db, FIREPRO_DEVIS_COLLECTION), payload);
           list = [{ id: ref.id, ...payload }];
@@ -1177,7 +1203,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   };
 
   const nouveauChiffrageFirePro = async () => {
-    const blank = devisFireProVierge();
+    const blank = devisFireProVierge(proposerNumero());
     setFireproDevisReady(false);
     try {
       const payload = { ...blank, updatedAt: Date.now() };
@@ -1420,7 +1446,7 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   // tarifs/catalogues de Paramètres.
   const razChiffrage = () => {
     if (!window.confirm("Remettre à zéro le chiffrage en cours (infos affaire, équipements saisis, lignes libres) ? Cette action est irréversible.")) return;
-    const blank = devisVierge();
+    const blank = devisVierge(affaire.reference);
     setAffaire(blank.affaire);
     setPostesEquipement(blank.postesEquipement);
     setLignesLibres(blank.lignesLibres);
@@ -2015,6 +2041,16 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Référence</label>
                   <TextField value={affaire.reference} onChange={(v) => setAffaire((a) => ({ ...a, reference: v }))} />
+                  {devisExistants.length > 0 && (
+                    <div style={{ marginTop: 6 }}>
+                      <Select
+                        value=""
+                        onChange={(id) => reprendreDevis(affaire, setAffaire, id)}
+                        options={[{ value: "", label: "Reprendre un devis existant…" }, ...devisExistants.map((d) => ({ value: d.id, label: `${d.numero}${d.client ? " — " + d.client : ""}` }))]}
+                        style={{ fontSize: 12 }}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Client</label>
@@ -2659,6 +2695,16 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Référence</label>
                   <TextField value={fireproAffaire.reference} onChange={(v) => setFireproAffaire((a) => ({ ...a, reference: v }))} />
+                  {devisExistants.length > 0 && (
+                    <div style={{ marginTop: 6 }}>
+                      <Select
+                        value=""
+                        onChange={(id) => reprendreDevis(fireproAffaire, setFireproAffaire, id)}
+                        options={[{ value: "", label: "Reprendre un devis existant…" }, ...devisExistants.map((d) => ({ value: d.id, label: `${d.numero}${d.client ? " — " + d.client : ""}` }))]}
+                        style={{ fontSize: 12 }}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Client</label>
