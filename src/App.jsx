@@ -2589,9 +2589,9 @@ function MenuActions({ items }) {
 }
 
 // Bouton d'action carré de 44 px pour les cartes mobiles.
-function BtnIcone({ title, onClick, disabled, children }) {
+function BtnIcone({ title, onClick, disabled, danger, children }) {
   return (
-    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 active:bg-slate-100 disabled:opacity-30">
+    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className={`w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border active:bg-slate-100 disabled:opacity-30 ${danger ? "border-red-200 text-red-500 active:bg-red-50" : "border-slate-200 text-slate-500"}`}>
       {children}
     </button>
   );
@@ -4858,6 +4858,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
   const [query, setQuery] = useState("");
   const [converting, setConverting] = useState(null); // devis being converted
   const etroit = useEcranEtroit();
+  const compact = useEcranEtroit(640);
 
   // Action demandée depuis le tableau de bord (modifier / facturer un devis)
   useEffect(() => {
@@ -4988,17 +4989,25 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
                   <>
                     <button
                       onClick={() => setConverting(d)}
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap"
+                      className={`${compact ? "flex-1" : "flex-none px-5"} min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap`}
                     >
                       <ArrowRightLeft size={16} /> Facturer
                     </button>
                     <BtnIcone title={cl?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce client"} disabled={!cl?.email} onClick={() => { window.location.href = buildMailtoLink(d, cl, settings, "devis"); }}><Mail size={18} /></BtnIcone>
                     <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("devis", d)}><Printer size={18} /></BtnIcone>
-                    <MenuActions items={[
-                      { label: "Modifier", icon: Pencil, onClick: () => setEditing(d) },
-                      { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
-                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
-                    ]} />
+                    {compact ? (
+                      <MenuActions items={[
+                        { label: "Modifier", icon: Pencil, onClick: () => setEditing(d) },
+                        { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
+                        { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
+                      ]} />
+                    ) : (
+                      <>
+                        <BtnIcone title="Modifier" onClick={() => setEditing(d)}><Pencil size={18} /></BtnIcone>
+                        <BtnIcone title="Dupliquer" onClick={() => duplicate(d)}><Copy size={18} /></BtnIcone>
+                        <BtnIcone title="Supprimer" danger onClick={() => remove(d.id)}><Trash2 size={18} /></BtnIcone>
+                      </>
+                    )}
                   </>
                 }
               />
@@ -5163,6 +5172,7 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
   };
 
   const etroit = useEcranEtroit();
+  const compact = useEcranEtroit(640);
 
   const remove = (id) => {
     if (!confirm("Supprimer cette facture ?")) return;
@@ -5235,21 +5245,28 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
                     {st !== "Payée" ? (
                       <button
                         onClick={() => { if (confirm(`Marquer la facture ${f.numero} comme payée ?`)) markPaid(f); }}
-                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap"
+                        className={`${compact ? "flex-1" : "flex-none px-5"} min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 active:bg-emerald-100 whitespace-nowrap`}
                       >
                         <CircleDollarSign size={16} /> Marquer payée
                       </button>
                     ) : (
-                      <button onClick={() => setEditing(f)} className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap">
+                      <button onClick={() => setEditing(f)} className={`${compact ? "flex-1" : "flex-none px-5"} min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap`}>
                         <Pencil size={16} /> Modifier
                       </button>
                     )}
                     <BtnIcone title={cl?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce client"} disabled={!cl?.email} onClick={() => { window.location.href = buildMailtoLink(f, cl, settings, "facture"); }}><Mail size={18} /></BtnIcone>
                     <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("facture", f)}><Printer size={18} /></BtnIcone>
-                    <MenuActions items={[
-                      ...(st !== "Payée" ? [{ label: "Modifier", icon: Pencil, onClick: () => setEditing(f) }] : []),
-                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(f.id) },
-                    ]} />
+                    {compact ? (
+                      <MenuActions items={[
+                        ...(st !== "Payée" ? [{ label: "Modifier", icon: Pencil, onClick: () => setEditing(f) }] : []),
+                        { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(f.id) },
+                      ]} />
+                    ) : (
+                      <>
+                        {st !== "Payée" && <BtnIcone title="Modifier" onClick={() => setEditing(f)}><Pencil size={18} /></BtnIcone>}
+                        <BtnIcone title="Supprimer" danger onClick={() => remove(f.id)}><Trash2 size={18} /></BtnIcone>
+                      </>
+                    )}
                   </>
                 }
               />
@@ -5531,6 +5548,7 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
   };
 
   const etroit = useEcranEtroit();
+  const compact = useEcranEtroit(640);
 
   const remove = (id) => {
     if (!confirm("Supprimer cette commande ?")) return;
@@ -5595,15 +5613,22 @@ function CommandesTab({ devisList = [], commandesList, saveCommandesList, fourni
                 }
                 actions={
                   <>
-                    <button onClick={() => setEditing(d)} className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap">
+                    <button onClick={() => setEditing(d)} className={`${compact ? "flex-1" : "flex-none px-5"} min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-medium bg-slate-50 text-slate-700 border border-slate-200 active:bg-slate-100 whitespace-nowrap`}>
                       <Pencil size={16} /> Modifier
                     </button>
                     <BtnIcone title={fo?.email ? "Envoyer par e-mail" : "Aucun e-mail enregistré pour ce fournisseur"} disabled={!fo?.email} onClick={() => { window.location.href = buildMailtoLink(d, fo, settings, "commande"); }}><Mail size={18} /></BtnIcone>
                     <BtnIcone title="Aperçu / Imprimer" onClick={() => openPreview("commande", d)}><Printer size={18} /></BtnIcone>
-                    <MenuActions items={[
-                      { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
-                      { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
-                    ]} />
+                    {compact ? (
+                      <MenuActions items={[
+                        { label: "Dupliquer", icon: Copy, onClick: () => duplicate(d) },
+                        { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(d.id) },
+                      ]} />
+                    ) : (
+                      <>
+                        <BtnIcone title="Dupliquer" onClick={() => duplicate(d)}><Copy size={18} /></BtnIcone>
+                        <BtnIcone title="Supprimer" danger onClick={() => remove(d.id)}><Trash2 size={18} /></BtnIcone>
+                      </>
+                    )}
                   </>
                 }
               />
