@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Plus, Trash2, Settings2, FileText, ClipboardList, Download, Copy, Flame, Upload } from "lucide-react";
+import { Plus, Trash2, Settings2, FileText, ClipboardList, Download, Copy, Flame, Upload, ChevronDown, ChevronUp, Minus, MoreHorizontal, Search as SearchIcon } from "lucide-react";
 import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, HeadingLevel, AlignmentType, WidthType, ShadingType } from "docx";
 import { doc, getDoc, setDoc, collection, getDocs, addDoc, deleteDoc, writeBatch } from "firebase/firestore";
 import { db } from "./firebase.js";
@@ -616,81 +616,124 @@ function Select({ value, onChange, options, style }) {
   );
 }
 
+// Quantité avec boutons − / + (zone de toucher de 36 px) et saisie directe.
+function Stepper({ value, onChange, unite }) {
+  const btn = { width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", color: INK_2, background: "#fff" };
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex items-center" style={{ border: `1px solid ${LINE}`, borderRadius: 8, overflow: "hidden" }}>
+        <button type="button" aria-label="Moins" style={btn} onClick={() => onChange(Math.max(0, (Number(value) || 0) - 1))}><Minus size={16} /></button>
+        <NumberField value={value} onChange={onChange} width={44} />
+        <button type="button" aria-label="Plus" style={btn} onClick={() => onChange((Number(value) || 0) + 1)}><Plus size={16} /></button>
+      </span>
+      {unite && <span style={{ fontSize: 12, color: MUTED, minWidth: 14 }}>{unite}</span>}
+    </span>
+  );
+}
+
 // Table réutilisable pour un poste d'équipement (mêmes catalogues pour tous
 // les postes) — défini en dehors du composant principal pour ne pas être
 // recréé à chaque rendu (sinon React démonte/remonte tout le tableau à
 // chaque frappe, ce qui fait perdre le focus et remonter la page).
+// Chaque chapitre (famille) est repliable ; recherche et filtre « saisis seulement ».
 function TableauCatalogue({ poste, catalogueTemps, catalogueDirect, setQtePoste, setNiveauPoste, setEtanchePoste }) {
+  const [ouvertes, setOuvertes] = useState({});
+  const [recherche, setRecherche] = useState("");
+  const [seulement, setSeulement] = useState(false);
+  const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const filtre = !!recherche.trim() || seulement;
+
+  const familles = [
+    ...Object.entries(catalogueTemps).map(([id, cat]) => ({ id, cat, direct: false })),
+    ...Object.entries(catalogueDirect).map(([id, cat]) => ({ id: "d-" + id, famId: id, cat, direct: true })),
+  ].map((f) => {
+    const items = f.cat.items.filter((it) => {
+      const q = poste.quantites[it.id] || 0;
+      if (seulement && !(q > 0)) return false;
+      if (recherche.trim() && !norm(it.label).includes(norm(recherche.trim()))) return false;
+      return true;
+    });
+    const saisis = f.cat.items.filter((it) => (poste.quantites[it.id] || 0) > 0).length;
+    return { ...f, items, saisis };
+  });
+  const toutesOuvertes = familles.every((f) => ouvertes[f.id]);
+
   return (
-    <div className="flex flex-col gap-6">
-      {Object.entries(catalogueTemps).map(([famId, cat]) => (
-        <div key={famId}>
-          <div style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 6 }}>{cat.label}</div>
-          <div className="overflow-x-auto">
-            <table className="w-full" style={{ fontSize: 13 }}>
-              <tbody>
-                {cat.items.map((item) => {
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 180, border: `1px solid ${LINE}`, borderRadius: 8, padding: "0 10px", background: "#fff", minHeight: 38 }}>
+          <SearchIcon size={15} color={MUTED} />
+          <input
+            value={recherche}
+            onChange={(e) => setRecherche(e.target.value)}
+            placeholder="Rechercher un équipement…"
+            style={{ flex: 1, minWidth: 0, border: 0, outline: 0, fontSize: 13, color: INK, background: "transparent", colorScheme: "light" }}
+          />
+        </div>
+        <button type="button" onClick={() => setSeulement((v) => !v)} aria-pressed={seulement} className="px-3 rounded-full text-xs font-medium" style={{ minHeight: 34, border: `1px solid ${seulement ? AMBER : LINE}`, background: seulement ? "#FBF3E4" : "#fff", color: INK_2 }}>
+          Saisis seulement
+        </button>
+        {!filtre && (
+          <button type="button" onClick={() => setOuvertes(Object.fromEntries(familles.map((f) => [f.id, !toutesOuvertes])))} className="px-3 rounded-full text-xs font-medium" style={{ minHeight: 34, border: `1px solid ${LINE}`, background: "#fff", color: INK_2 }}>
+            {toutesOuvertes ? "Tout replier" : "Tout déplier"}
+          </button>
+        )}
+      </div>
+
+      {familles.map((f) => {
+        if (filtre && f.items.length === 0) return null;
+        const ouverte = filtre || !!ouvertes[f.id];
+        return (
+          <div key={f.id} style={{ border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden", background: "#fff" }}>
+            <button
+              type="button"
+              onClick={() => setOuvertes((o) => ({ ...o, [f.id]: !o[f.id] }))}
+              aria-expanded={ouverte}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left"
+              style={{ background: f.saisis > 0 ? "#FBF3E4" : "#FAFAF8" }}
+            >
+              <span style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3 }}>{f.cat.label}</span>
+              <span className="flex items-center gap-2 shrink-0" style={{ fontSize: 12, color: MUTED }}>
+                {f.saisis > 0 ? <span style={{ color: "#8A5A0B", fontWeight: 600 }}>{f.saisis} saisi{f.saisis > 1 ? "s" : ""}</span> : <span>{f.cat.items.length}</span>}
+                {ouverte ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </span>
+            </button>
+            {ouverte && (
+              <div className="px-3">
+                {f.items.map((item) => {
                   const qte = poste.quantites[item.id] || 0;
                   const niveau = (poste.niveaux && poste.niveaux[item.id]) || item.niveauDefaut || "complet";
                   return (
-                    <tr key={item.id} style={{ borderBottom: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent" }}>
-                      <td className="py-2 pr-3" style={{ color: INK }}>
-                        {item.label}
-                      </td>
-                      {famId === "hta" && (
-                        <td className="py-2 pr-3" style={{ width: 90 }}>
-                          <label style={{ fontSize: 12, color: MUTED, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", whiteSpace: "nowrap" }} title="Cellule étanche (enceinte scellée, isolation gazeuse) : heures réduites, gamme adaptée">
-                            <input type="checkbox" checked={!!(poste.etanches && poste.etanches[item.id])} onChange={(e) => setEtanchePoste(poste.id, item.id, e.target.checked)} />
-                            Étanche
-                          </label>
-                        </td>
+                    <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" style={{ borderTop: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent", margin: "0 -12px", padding: "8px 12px" }}>
+                      <div style={{ flex: "1 1 200px", minWidth: 0, color: INK, fontSize: 13 }}>{item.label}</div>
+                      {!f.direct && f.id === "hta" && (
+                        <label style={{ fontSize: 12, color: MUTED, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", whiteSpace: "nowrap" }} title="Cellule étanche (enceinte scellée, isolation gazeuse) : heures réduites, voir coefficients dans l'affaire">
+                          <input type="checkbox" checked={!!(poste.etanches && poste.etanches[item.id])} onChange={(e) => setEtanchePoste(poste.id, item.id, e.target.checked)} />
+                          Étanche
+                        </label>
                       )}
-                      <td className="py-2 pr-3 text-right" style={{ width: 170 }}>
-                        {qte > 0 && (
+                      {!f.direct && qte > 0 && (
+                        <div style={{ width: 150 }}>
                           <Select
                             value={niveau}
                             onChange={(v) => setNiveauPoste(poste.id, item.id, v)}
                             options={Object.entries(NIVEAUX_PRESTATION).map(([k, label]) => ({ value: k, label }))}
                             style={{ fontSize: 12, padding: "4px 6px" }}
                           />
-                        )}
-                      </td>
-                      <td className="py-2 text-right" style={{ width: 90 }}>
-                        <NumberField value={qte} onChange={(v) => setQtePoste(poste.id, item.id, v)} suffix="u" width={64} />
-                      </td>
-                    </tr>
+                        </div>
+                      )}
+                      <Stepper value={qte} onChange={(v) => setQtePoste(poste.id, item.id, v)} unite={f.direct ? f.cat.unite : ""} />
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
-        </div>
-      ))}
-
-      {Object.entries(catalogueDirect).map(([famId, cat]) => (
-        <div key={famId}>
-          <div style={{ fontWeight: 600, color: INK_2, fontSize: 12.5, textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 6 }}>{cat.label}</div>
-          <div className="overflow-x-auto">
-            <table className="w-full" style={{ fontSize: 13 }}>
-              <tbody>
-                {cat.items.map((item) => {
-                  const qte = poste.quantites[item.id] || 0;
-                  return (
-                    <tr key={item.id} style={{ borderBottom: `1px solid ${LINE}`, background: qte > 0 ? "#FBF3E4" : "transparent" }}>
-                      <td className="py-2 pr-3" style={{ color: INK }}>
-                        {item.label}
-                      </td>
-                      <td className="py-2 text-right" style={{ width: 90 }}>
-                        <NumberField value={qte} onChange={(v) => setQtePoste(poste.id, item.id, v)} suffix={cat.unite} width={64} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ))}
+        );
+      })}
+      {filtre && familles.every((f) => f.items.length === 0) && (
+        <div style={{ fontSize: 13, color: MUTED, textAlign: "center", padding: "12px 0" }}>Aucun équipement ne correspond.</div>
+      )}
     </div>
   );
 }
@@ -945,6 +988,9 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
   // Blocs « Devis » et « Client » communs aux onglets Chiffrage (HT) et FirePro.
   // Un seul menu pour le devis ; client repris du devis (lecture seule, « Changer »).
   const [libre, setLibre] = useState({});
+  const [menuOuvert, setMenuOuvert] = useState(false);
+  const [paramsOuverts, setParamsOuverts] = useState(false);
+  const [postesOuverts, setPostesOuverts] = useState({});
   const majLibre = (cle, v) => setLibre((l) => ({ ...l, [cle]: v }));
   function renderDevisClient(cle, aff, setAff) {
     const ref = (aff.reference || "").trim();
@@ -2023,26 +2069,86 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
 
   return (
     <div style={{ background: PAPER, minHeight: "100%", fontFamily: "Inter, system-ui, sans-serif", colorScheme: "light" }} className="w-full">
-      {/* Header */}
-      <div style={{ background: INK }} className="px-4 md:px-6 py-4 md:py-5">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div>
-              <div style={{ color: "#fff", fontWeight: 700, fontSize: 16, letterSpacing: 0.2 }}>HT Maintenance</div>
-              <div style={{ color: "#9AA6B2", fontSize: 12 }} className="hidden sm:block">Outil de chiffrage — HTA / BT</div>
+      {/* Barre fixe : numéro, client, total, actions */}
+      {(() => {
+        const fp = tab === "firepro";
+        const aff = fp ? fireproAffaire : affaire;
+        const total = fp ? totalFirePro : totalFinal;
+        const avecActions = tab === "chiffrage" || tab === "firepro";
+        const liste = fp ? fireproDevisList : devisList;
+        const courantId = fp ? currentFireproDevisId : currentDevisId;
+        const actNouveau = fp ? nouveauChiffrageFirePro : nouveauChiffrage;
+        const actDupliquer = fp ? dupliquerChiffrageFirePro : dupliquerChiffrage;
+        const actSupprimer = fp ? supprimerChiffrageFirePro : supprimerChiffrage;
+        const actRaz = fp ? razFirePro : razChiffrage;
+        const actCharger = fp ? chargerDevisFirePro : chargerDevis;
+        const actCreer = fp ? creerDevisFirePro : creerDevisHT;
+        const actWord = fp ? exportFireProWord : exportWord;
+        const btnMenu = { display: "flex", alignItems: "center", gap: 6, minHeight: 40, padding: "0 12px", borderRadius: 8, fontSize: 13, fontWeight: 500 };
+        return (
+          <div className="chiffrage-sticky" style={{ background: INK, position: "sticky", top: 0, zIndex: 25, boxShadow: "0 2px 6px rgba(0,0,0,0.18)" }}>
+            <div className="max-w-6xl mx-auto px-4 md:px-6 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: "#fff", fontWeight: 600, fontSize: 15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {tab === "parametres" ? "Paramètres & catalogue" : aff.reference || "Sans référence"}
+                    {tab !== "parametres" && aff.client && <span style={{ fontWeight: 400, color: "#9AA6B2" }}> · {aff.client}</span>}
+                  </div>
+                  <div style={{ color: "#9AA6B2", fontSize: 11 }}>
+                    {syncState === "loading" && "Chargement…"}
+                    {syncState === "syncing" && "Enregistrement…"}
+                    {syncState === "synced" && "✓ Synchronisé"}
+                    {syncState === "error" && "⚠ Hors ligne"}
+                    {fp && tab === "firepro" ? " · FirePro" : ""}
+                  </div>
+                </div>
+                {tab !== "parametres" && (
+                  <div style={{ textAlign: "right", flexShrink: 0 }}>
+                    <div style={{ color: "#9AA6B2", fontSize: 11 }}>Total HT</div>
+                    <div style={{ color: "#fff", fontWeight: 600, fontSize: 18, fontVariantNumeric: "tabular-nums" }}>{euros(total)}</div>
+                  </div>
+                )}
+              </div>
+              {avecActions && (
+                <div className="flex items-center gap-2 mt-2">
+                  {onCreateDevis && (
+                    <button onClick={actCreer} style={{ ...btnMenu, background: "#E5E7EB", color: INK, flex: 1, justifyContent: "center", minWidth: 0 }}>
+                      <FileText size={15} /> <span style={{ whiteSpace: "nowrap" }}>Créer le devis</span>
+                    </button>
+                  )}
+                  <button onClick={actWord} style={{ ...btnMenu, border: "1px solid #4B5563", color: "#fff" }}>
+                    <Download size={15} /> Word
+                  </button>
+                  <button onClick={() => setMenuOuvert((v) => !v)} aria-expanded={menuOuvert} aria-label="Plus d'actions" style={{ ...btnMenu, border: "1px solid #4B5563", color: "#fff", padding: "0 10px" }}>
+                    <MoreHorizontal size={18} />
+                  </button>
+                </div>
+              )}
+              {avecActions && menuOuvert && (
+                <div className="mt-2 p-3 flex flex-col gap-3" style={{ background: "#fff", borderRadius: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>{fp ? "Chiffrage FirePro" : "Chiffrage"}</label>
+                    <Select
+                      value={courantId || ""}
+                      onChange={(id) => { actCharger(id); setMenuOuvert(false); }}
+                      options={liste.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
+                      style={{ minWidth: 0, width: "100%" }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button onClick={() => { setMenuOuvert(false); actNouveau(); }} style={{ ...btnMenu, background: AMBER, color: INK }}><Plus size={15} /> Nouveau</button>
+                    <button onClick={() => { setMenuOuvert(false); actDupliquer(); }} style={{ ...btnMenu, border: `1px solid ${LINE}`, color: INK_2 }}><Copy size={14} /> Dupliquer</button>
+                    {liste.length > 1 && (
+                      <button onClick={() => { setMenuOuvert(false); actSupprimer(); }} style={{ ...btnMenu, border: `1px solid ${LINE}`, color: "#B0473E" }}><Trash2 size={14} /> Supprimer</button>
+                    )}
+                    <button onClick={() => { setMenuOuvert(false); actRaz(); }} style={{ ...btnMenu, border: `1px solid ${LINE}`, color: "#B0473E" }}><Trash2 size={14} /> RAZ</button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <span style={{ color: "#9AA6B2", fontSize: 11 }}>
-              {syncState === "loading" && "Chargement…"}
-              {syncState === "syncing" && "Enregistrement…"}
-              {syncState === "synced" && "✓ Synchronisé"}
-              {syncState === "error" && "⚠ Hors ligne"}
-            </span>
-            <div style={{ color: "#9AA6B2", fontSize: 12 }}>{affaire.reference}</div>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Tabs */}
       <div style={{ background: "#fff", borderBottom: `1px solid ${LINE}` }}>
@@ -2058,118 +2164,112 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {/* ---------------- ONGLET CHIFFRAGE ---------------- */}
         {tab === "chiffrage" && (
           <>
-            <div style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="p-4 flex flex-wrap items-center gap-3 justify-between">
-              <div className="flex items-center gap-2 w-full md:w-auto md:flex-1" style={{ minWidth: 0 }}>
-                <span style={{ fontSize: 11, color: MUTED }}>Chiffrage</span>
-                <Select
-                  value={currentDevisId || ""}
-                  onChange={(id) => chargerDevis(id)}
-                  options={devisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 0, width: "100%" }}
-                />
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button onClick={nouveauChiffrage} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ background: AMBER, color: INK }}>
-                  <Plus size={15} /> Nouveau
-                </button>
-                <button onClick={dupliquerChiffrage} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: INK_2 }}>
-                  <Copy size={14} /> Dupliquer
-                </button>
-                {devisList.length > 1 && (
-                  <button onClick={supprimerChiffrage} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: "#B0473E" }}>
-                    <Trash2 size={14} /> Supprimer
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <SectionCard
-              title="Informations de l'affaire"
-              icon={FileText}
-              right={
-                <button onClick={razChiffrage} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: "#B0473E" }}>
-                  <Trash2 size={14} /> RAZ le chiffrage
-                </button>
-              }
-            >
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <SectionCard title="Affaire" icon={FileText}>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {renderDevisClient("ht", affaire, setAffaire)}
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Site</label>
                   <TextField value={affaire.site} onChange={(v) => setAffaire((a) => ({ ...a, site: v }))} placeholder="Site / adresse" />
                 </div>
               </div>
-              <div className="flex items-end gap-6 flex-wrap">
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cadre contractuel</label>
-                  <Select
-                    value={affaire.contrat}
-                    onChange={(v) => setAffaire((a) => ({ ...a, contrat: v }))}
-                    options={Object.entries(coefContrat).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
-                    style={{ maxWidth: 320 }}
-                  />
+              <button
+                type="button"
+                onClick={() => setParamsOuverts((v) => !v)}
+                aria-expanded={paramsOuverts}
+                className="w-full flex items-center justify-between gap-3 mt-3 pt-3 text-left"
+                style={{ borderTop: `1px solid ${LINE}` }}
+              >
+                <span style={{ fontSize: 12.5, color: MUTED, minWidth: 0 }}>
+                  {coefContratActif.label} ×{coefContratActif.coef} · {affaire.heuresJour || 7} h/j · étanche {affaire.coefEtancheSimple ?? 0.8} / {affaire.coefEtancheComplexe ?? 0.6} · dégressivité {affaire.degressiviteActive ? "oui" : "non"}
+                </span>
+                <span className="flex items-center gap-1 shrink-0" style={{ fontSize: 12.5, color: "#185FA5" }}>
+                  {paramsOuverts ? "Réduire" : "Modifier"} {paramsOuverts ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </span>
+              </button>
+              {paramsOuverts && (
+                <div className="flex items-end gap-x-6 gap-y-3 flex-wrap mt-3">
+                  <div>
+                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cadre contractuel</label>
+                    <Select
+                      value={affaire.contrat}
+                      onChange={(v) => setAffaire((a) => ({ ...a, contrat: v }))}
+                      options={Object.entries(coefContrat).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
+                      style={{ maxWidth: 320 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Heures travaillées / jour</label>
+                    <NumberField value={affaire.heuresJour || 7} onChange={(v) => setAffaire((a) => ({ ...a, heuresJour: v }))} suffix="h" />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. niv. 1-2</label>
+                    <NumberField value={affaire.coefEtancheSimple ?? 0.8} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheSimple: v }))} suffix="×" />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. niv. 3-4</label>
+                    <NumberField value={affaire.coefEtancheComplexe ?? 0.6} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheComplexe: v }))} suffix="×" />
+                  </div>
+                  <label className="flex items-center gap-2 pb-2" style={{ fontSize: 13, color: INK, cursor: "pointer" }}>
+                    <input type="checkbox" checked={affaire.degressiviteActive} onChange={(e) => setAffaire((a) => ({ ...a, degressiviteActive: e.target.checked }))} />
+                    Appliquer la dégressivité volume
+                  </label>
                 </div>
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Heures travaillées / jour</label>
-                  <NumberField value={affaire.heuresJour || 7} onChange={(v) => setAffaire((a) => ({ ...a, heuresJour: v }))} suffix="h" />
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. heures niv. 1-2</label>
-                  <NumberField value={affaire.coefEtancheSimple ?? 0.8} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheSimple: v }))} suffix="×" />
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Cellule étanche — coef. heures niv. 3-4</label>
-                  <NumberField value={affaire.coefEtancheComplexe ?? 0.6} onChange={(v) => setAffaire((a) => ({ ...a, coefEtancheComplexe: v }))} suffix="×" />
-                </div>
-                <label className="flex items-center gap-2 pb-2" style={{ fontSize: 13, color: INK, cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={affaire.degressiviteActive}
-                    onChange={(e) => setAffaire((a) => ({ ...a, degressiviteActive: e.target.checked }))}
-                  />
-                  Appliquer la dégressivité volume
-                </label>
-              </div>
+              )}
             </SectionCard>
 
-            <div className="grille-postes grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
-              {postesEquipement.map((poste, index) => (
-                <SectionCard
-                  key={poste.id}
-                  title={poste.nom}
-                  subtitle="Renseignez une quantité pour autant de types d'équipements que nécessaire — pas de limite"
-                  icon={ClipboardList}
-                  bg={index % 2 === 1 ? "#F3F4F5" : "#fff"}
-                  right={
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => dupliquerPosteEquipement(poste.id)} title="Dupliquer ce poste" style={{ color: INK_2 }} className="p-1.5">
+            <div className={`grille-postes ${postesEquipement.length > 1 ? "grille-postes-multi md:grid-cols-2" : ""} grid grid-cols-1 gap-5 items-start`}>
+              {postesEquipement.map((poste, index) => {
+                const ouvert = postesOuverts[poste.id] ?? index === 0;
+                const lignesPoste = lignesCatalogue.filter((l) => l.posteId === poste.id);
+                const montantPoste = lignesPoste.reduce((t, l) => t + l.montant, 0);
+                const nbSaisis = Object.values(poste.quantites || {}).filter((q) => Number(q) > 0).length;
+                return (
+                  <div key={poste.id} style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="overflow-hidden">
+                    <div className="flex items-center gap-1 pr-2" style={{ borderBottom: ouvert ? `1px solid ${LINE}` : "none" }}>
+                      <button
+                        type="button"
+                        onClick={() => setPostesOuverts((o) => ({ ...o, [poste.id]: !ouvert }))}
+                        aria-expanded={ouvert}
+                        className="flex-1 flex items-center justify-between gap-3 px-4 py-3 text-left"
+                        style={{ minWidth: 0 }}
+                      >
+                        <span style={{ minWidth: 0 }}>
+                          <span className="flex items-center gap-2"><ClipboardList size={16} color={INK_2} /><span style={{ color: INK, fontWeight: 600, fontSize: 15 }}>{poste.nom}</span></span>
+                          <span style={{ display: "block", color: MUTED, fontSize: 12, marginTop: 2 }}>
+                            {majorations[poste.typeJournee]?.label || "—"} · {nbSaisis} équipement{nbSaisis > 1 ? "s" : ""}{nbSaisis > 0 ? ` · ${euros(montantPoste)}` : ""}
+                          </span>
+                        </span>
+                        {ouvert ? <ChevronUp size={20} color={MUTED} /> : <ChevronDown size={20} color={MUTED} />}
+                      </button>
+                      <button onClick={() => dupliquerPosteEquipement(poste.id)} title="Dupliquer ce poste" aria-label="Dupliquer ce poste" style={{ color: INK_2, width: 40, height: 40 }} className="flex items-center justify-center">
                         <Copy size={16} />
                       </button>
                       {postesEquipement.length > 1 && (
-                        <button onClick={() => removePosteEquipement(poste.id)} title="Supprimer ce poste" style={{ color: "#B0473E" }} className="p-1.5">
+                        <button onClick={() => removePosteEquipement(poste.id)} title="Supprimer ce poste" aria-label="Supprimer ce poste" style={{ color: "#B0473E", width: 40, height: 40 }} className="flex items-center justify-center">
                           <Trash2 size={16} />
                         </button>
                       )}
                     </div>
-                  }
-                >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
-                    <div>
-                      <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Nom du poste</label>
-                      <TextField value={poste.nom} onChange={(v) => updatePosteEquipement(poste.id, { nom: v })} />
-                    </div>
-                    <div>
-                      <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Journée</label>
-                      <Select
-                        value={poste.typeJournee}
-                        onChange={(v) => updatePosteEquipement(poste.id, { typeJournee: v })}
-                        options={Object.entries(majorations).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
-                      />
+                    <div style={{ display: ouvert ? "block" : "none" }} className="p-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                        <div>
+                          <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Nom du poste</label>
+                          <TextField value={poste.nom} onChange={(v) => updatePosteEquipement(poste.id, { nom: v })} />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: 11, color: MUTED, display: "block", marginBottom: 2 }}>Journée</label>
+                          <Select
+                            value={poste.typeJournee}
+                            onChange={(v) => updatePosteEquipement(poste.id, { typeJournee: v })}
+                            options={Object.entries(majorations).map(([k, v]) => ({ value: k, label: `${v.label} (×${v.coef})` }))}
+                          />
+                        </div>
+                      </div>
+                      <TableauCatalogue poste={poste} catalogueTemps={catalogueTemps} catalogueDirect={catalogueDirect} setQtePoste={setQtePoste} setNiveauPoste={setNiveauPoste} setEtanchePoste={setEtanchePoste} />
                     </div>
                   </div>
-                  <TableauCatalogue poste={poste} catalogueTemps={catalogueTemps} catalogueDirect={catalogueDirect} setQtePoste={setQtePoste} setNiveauPoste={setNiveauPoste} setEtanchePoste={setEtanchePoste} />
-                </SectionCard>
-              ))}
+                );
+              })}
             </div>
 
             <button
@@ -2675,34 +2775,6 @@ export default function ChiffrageHTMaintenance({ clients = [], onCreateDevis, ou
         {/* ---------------- ONGLET FIREPRO ---------------- */}
         {tab === "firepro" && (
           <>
-            <div style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10 }} className="p-4 flex flex-wrap items-center gap-3 justify-between">
-              <div className="flex items-center gap-2 w-full md:w-auto md:flex-1" style={{ minWidth: 0 }}>
-                <span style={{ fontSize: 11, color: MUTED }}>FirePro</span>
-                <Select
-                  value={currentFireproDevisId || ""}
-                  onChange={(id) => chargerDevisFirePro(id)}
-                  options={fireproDevisList.map((d) => ({ value: d.id, label: `${d.reference || "Sans référence"}${d.client ? " — " + d.client : ""}` }))}
-                  style={{ minWidth: 0, width: "100%" }}
-                />
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button onClick={nouveauChiffrageFirePro} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ background: AMBER, color: INK }}>
-                  <Plus size={15} /> Nouveau
-                </button>
-                <button onClick={dupliquerChiffrageFirePro} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: INK_2 }}>
-                  <Copy size={14} /> Dupliquer
-                </button>
-                {fireproDevisList.length > 1 && (
-                  <button onClick={supprimerChiffrageFirePro} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: "#B0473E" }}>
-                    <Trash2 size={14} /> Supprimer
-                  </button>
-                )}
-                <button onClick={razFirePro} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium" style={{ border: `1px solid ${LINE}`, color: "#B0473E" }}>
-                  <Trash2 size={14} /> RAZ
-                </button>
-              </div>
-            </div>
-
             <SectionCard title="Informations de l'affaire FirePro" icon={FileText}>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {renderDevisClient("fp", fireproAffaire, setFireproAffaire)}

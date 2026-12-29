@@ -61,3 +61,46 @@ body {
 @media (pointer: coarse) {
   .grille-postes { grid-template-columns: minmax(0, 1fr) !important; }
 }
+
+/* iPad en paysage : deux postes côte à côte */
+@media (pointer: coarse) and (orientation: landscape) and (min-width: 1000px) {
+  .grille-postes-multi { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+/* Menu de gauche (Mac, iPad) : reste visible quand la page défile ; défile en interne si trop haut */
+.aside-bureau {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+}
+.aside-bureau .lib-court { display: none; }
+
+/* Écran moyen : colonne d'icônes avec petit libellé au lieu du texte complet */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .aside-bureau { width: 68px !important; }
+  .aside-bureau > div:first-child { padding: 12px 6px !important; justify-content: center; }
+  .aside-bureau > div:first-child img { width: 52px; height: auto; }
+  .aside-bureau > div:last-child { display: none; }
+  .aside-bureau nav button {
+    flex-direction: column;
+    gap: 2px !important;
+    padding: 10px 2px !important;
+    font-size: 10px;
+    line-height: 1.15;
+    text-align: center;
+  }
+  .aside-bureau nav button svg { width: 20px; height: 20px; }
+  .aside-bureau .lib-long { display: none; }
+  .aside-bureau .lib-court { display: inline; }
+}
+
+/* Chiffrage : barre fixe sous la barre mobile de l'app (52 px en portrait téléphone) */
+@media (max-width: 767px) {
+  .chiffrage-sticky { top: 52px !important; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .chiffrage-sticky { top: 0 !important; }
+}
