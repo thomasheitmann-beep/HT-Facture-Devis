@@ -5965,7 +5965,7 @@ function AlphabetIndex({ available, anchorPrefix, tableRef }) {
   );
 }
 
-function ClientsTab({ clients, saveClients, devisList, facturesList, commandesList, fournisseurs = [], cgv, gammeMaintenance, settings, openPreview, openChiffrage }) {
+function ClientsTab({ clients, saveClients, devisList, facturesList, commandesList, fraisList = [], fournisseurs = [], cgv, gammeMaintenance, settings, openPreview, openChiffrage }) {
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [query, setQuery] = useState("");
@@ -6075,6 +6075,7 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
         devisList={devisList}
         facturesList={facturesList}
         commandesList={commandesList}
+        fraisList={fraisList}
         fournisseurs={fournisseurs} cgv={cgv} gammeMaintenance={gammeMaintenance}
         settings={settings}
         openPreview={openPreview}
@@ -6291,7 +6292,7 @@ function ClientsTab({ clients, saveClients, devisList, facturesList, commandesLi
   );
 }
 
-function ClientDossier({ client, clients, devisList, facturesList, commandesList, fournisseurs = [], cgv, gammeMaintenance, settings, openPreview, openChiffrage, onBack }) {
+function ClientDossier({ client, clients, devisList, facturesList, commandesList, fraisList = [], fournisseurs = [], cgv, gammeMaintenance, settings, openPreview, openChiffrage, onBack }) {
   const devis = devisList.filter((d) => d.clientId === client.id);
 
   // Chiffrages (module Chiffrage) : lus dans Firestore, rattachés au client par
@@ -6346,17 +6347,21 @@ function ClientDossier({ client, clients, devisList, facturesList, commandesList
   const totalAchete = commandes.reduce((s, c) => s + computeTotals(c.lignes, c.remiseGlobale, docTaux(c, settings)).ttc, 0);
   const totalEncaisse = factures.filter((f) => f.statut === "Payée").reduce((s, f) => s + computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings)).ttc, 0);
 
-  // Marge par affaire : vendu HT (devis) - acheté HT (commandes liées à ce devis)
+  // Marge par affaire : vendu HT (devis, forfaits compris) - coûts HT (commandes d'achat + frais réels rattachés à ce devis)
   const achatsDuDevis = (d) => commandesList.filter((c) => c.devisId === d.id);
+  const fraisDuDevis = (d) => fraisList.filter((x) => x.devisId === d.id);
   const margeDevis = (d) => {
     const vendu = computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings)).totalHT;
-    const achete = achatsDuDevis(d).reduce((s, c) => s + computeTotals(c.lignes, c.remiseGlobale, docTaux(c, settings)).totalHT, 0);
-    return { vendu, achete, marge: vendu - achete, pct: vendu > 0 ? ((vendu - achete) / vendu) * 100 : 0, nb: achatsDuDevis(d).length };
+    const achats = achatsDuDevis(d).reduce((s, c) => s + computeTotals(c.lignes, c.remiseGlobale, docTaux(c, settings)).totalHT, 0);
+    const frais = fraisDuDevis(d).reduce((s, x) => s + (Number(x.ht) || 0), 0);
+    const achete = achats + frais;
+    return { vendu, achats, frais, achete, marge: vendu - achete, pct: vendu > 0 ? ((vendu - achete) / vendu) * 100 : 0, nb: achatsDuDevis(d).length + fraisDuDevis(d).length };
   };
   const ligneMarge = (d) => {
     const m = margeDevis(d);
     if (m.nb === 0) return null;
-    return `Achats ${money(m.achete)} HT — marge ${money(m.marge)} HT (${m.pct.toFixed(0)} %)`;
+    const detail = m.frais > 0 ? `Achats ${money(m.achats)} + frais ${money(m.frais)}` : `Achats ${money(m.achats)}`;
+    return `${detail} HT — marge ${money(m.marge)} HT (${m.pct.toFixed(0)} %)`;
   };
 
   // Export « fichier client » : ZIP = synthèse Excel + documents imprimables (HTML → PDF via Imprimer)
@@ -6390,7 +6395,7 @@ function ClientDossier({ client, clients, devisList, facturesList, commandesList
         ["Encaissé (TTC)", "", totalEncaisse], ["Acheté (TTC)", commandes.length, totalAchete], ["Export du", new Date().toLocaleDateString("fr-FR")],
       ]);
       add("Chiffrages", [["Référence", "Type", "Site", "Étape", "Devis liés"], ...chiffragesClient.map((c) => [c.aff.reference || "", c.kind === "firepro" ? "FirePro" : "HT/BT", c.aff.site || "", etapeChiffrage(c).label, devisDuChiffrage(c).map((d) => d.numero).join(", ")])]);
-      add("Devis", [["N°", "Date", "Objet", "Statut", "Total HT", "Total TTC", "Achats HT liés", "Marge HT"], ...devis.map((d) => { const m = margeDevis(d); return [d.numero, d.date, d.objet || "", d.statut, t(d).totalHT, t(d).ttc, m.nb ? m.achete : "", m.nb ? m.marge : ""]; })]);
+      add("Devis", [["N°", "Date", "Objet", "Statut", "Total HT", "Total TTC", "Coûts HT liés (achats + frais)", "Marge HT"], ...devis.map((d) => { const m = margeDevis(d); return [d.numero, d.date, d.objet || "", d.statut, t(d).totalHT, t(d).ttc, m.nb ? m.achete : "", m.nb ? m.marge : ""]; })]);
       add("Factures", [["N°", "Date", "Devis", "Type", "Statut", "Total HT", "Total TTC"], ...factures.map((f) => [f.numero, f.dateEmission, f.refDevisNumero || "", f.type || "", f.statut, t(f).totalHT, t(f).ttc])]);
       add("Commandes d'achat", [["N°", "Date", "Fournisseur", "Devis lié", "Statut", "Total HT", "Total TTC"], ...commandes.map((c) => [c.numero, c.date, fournisseurs.find((f) => f.id === c.fournisseurId)?.societe || "", devisList.find((d) => d.id === c.devisId)?.numero || "", c.statut, t(c).totalHT, t(c).ttc])]);
       zip.file("00_Synthese.xlsx", XLSX.write(wb, { type: "array", bookType: "xlsx" }));
@@ -8556,12 +8561,12 @@ export default function App() {
           />
         )}
         {tab === "frais" && (
-          <FraisTab fraisList={fraisList} saveFrais={saveFrais} loadPhoto={loadPhotoFrais} savePhoto={savePhotoFrais} deletePhoto={deletePhotoFrais} />
+          <FraisTab fraisList={fraisList} saveFrais={saveFrais} loadPhoto={loadPhotoFrais} savePhoto={savePhotoFrais} deletePhoto={deletePhotoFrais} devisList={devisList} clients={clients} />
         )}
         {tab === "clients" && (
           <ClientsTab
             clients={clients} saveClients={saveClients}
-            devisList={devisList} facturesList={facturesList} commandesList={commandesList}
+            devisList={devisList} facturesList={facturesList} commandesList={commandesList} fraisList={fraisList}
             fournisseurs={fournisseurs} cgv={cgv} gammeMaintenance={gammeMaintenance}
             settings={settings} openPreview={openPreview}
             openChiffrage={(kind, id) => { setChiffrageOuvrir({ kind, id }); setTab("chiffrage"); }}

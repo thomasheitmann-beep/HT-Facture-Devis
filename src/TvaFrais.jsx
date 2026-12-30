@@ -285,7 +285,7 @@ const CHAMPS_LECTURE = [
 ];
 
 const CLES_MONTANTS = ["ht20", "tva20", "ht10", "tva10", "ht55", "tva55", "ht0"];
-const VIDE = { fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
+const VIDE = { devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
 
 // Totaux HT / TVA / TTC d'après la ventilation saisie.
 function totauxChamps(c) {
@@ -303,7 +303,7 @@ export function ventilationFrais(x) {
   return [{ taux: proche, ht, tva }];
 }
 const champsDepuisVentil = (x) => {
-  const c = { fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
+  const c = { devisId: x.devisId || "", fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
   ventilationFrais(x).forEach((l) => {
     const k = l.taux === 20 ? "20" : l.taux === 10 ? "10" : l.taux === 5.5 ? "55" : null;
     if (k) { c["ht" + k] = String(l.ht); c["tva" + k] = String(l.tva); } else c.ht0 = String(l.ht);
@@ -311,7 +311,9 @@ const champsDepuisVentil = (x) => {
   return c;
 };
 
-export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePhoto }) {
+export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePhoto, devisList = [], clients = [] }) {
+  const affaires = [...devisList].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).map((d) => ({ id: d.id, label: `${d.numero} · ${clients.find((c) => c.id === d.clientId)?.societe || "sans client"}` }));
+  const libAffaire = (id) => affaires.find((a) => a.id === id)?.label || "";
   const [mois, setMois] = useState(moisCourant());
   const [brouillon, setBrouillon] = useState(null); // { champs, photo (base64), incertains, id? }
   const [lecture, setLecture] = useState(false);
@@ -398,7 +400,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
       ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
     ];
-    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
+    const item = { id, devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
@@ -427,11 +429,11 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
   };
 
   const exporter = async () => {
-    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Photo"]];
+    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Photo", "Affaire"]];
     duMois.forEach((x) => {
       const v = (t) => ventilationFrais(x).filter((y) => y.taux === t);
       const h = (t) => v(t).reduce((s, y) => s + y.ht, 0), tv = (t) => v(t).reduce((s, y) => s + y.tva, 0);
-      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}` : ""]);
+      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}` : "", libAffaire(x.devisId)]);
     });
     const avecPhotos = duMois.some((x) => x.photo);
     if (!avecPhotos) { telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `Frais_reels_${mois}.csv`); return; }
@@ -496,6 +498,13 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {champ({ k: "fournisseur", label: "Fournisseur" })}
             {champ({ k: "date", label: "Date", type: "date" })}
+            <label className="flex flex-col gap-1 text-sm min-w-0 sm:col-span-2">
+              <span className="font-medium text-slate-500">Affaire (devis) : pour calculer la marge réelle</span>
+              <select className={inputCls} value={brouillon.champs.devisId || ""} onChange={(e) => majChamp("devisId", e.target.value)}>
+                <option value="">Aucune (frais généraux)</option>
+                {affaires.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select>
+            </label>
             <label className="flex flex-col gap-1 text-sm min-w-0">
               <span className="font-medium text-slate-500">Catégorie</span>
               <select className={inputCls} value={brouillon.champs.categorie} onChange={(e) => majChamp("categorie", e.target.value)}>
@@ -541,7 +550,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div key={x.id} className="p-3 flex items-center gap-3">
             <button className="min-w-0 flex-1 text-left" onClick={() => modifier(x)}>
               <div className="text-sm text-slate-800 truncate">{x.categorie}{x.fournisseur ? ` · ${x.fournisseur}` : ""}</div>
-              <div className="text-xs text-slate-400">{fdate(x.date)} · HT {eur(x.ht)}{(() => { const t = ventilationFrais(x).filter((l) => l.tva > 0).map((l) => String(l.taux).replace(".", ",") + " %"); return t.length > 1 ? ` · TVA ${t.join(" + ")}` : ""; })()}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
+              <div className="text-xs text-slate-400">{fdate(x.date)}{x.devisId && libAffaire(x.devisId) ? ` · ${libAffaire(x.devisId).split(" · ")[0]}` : ""} · HT {eur(x.ht)}{(() => { const t = ventilationFrais(x).filter((l) => l.tva > 0).map((l) => String(l.taux).replace(".", ",") + " %"); return t.length > 1 ? ` · TVA ${t.join(" + ")}` : ""; })()}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
             </button>
             <div className="text-right whitespace-nowrap tabular-nums">
               <div className="text-sm font-medium text-slate-800">{eur(x.ttc)}</div>
