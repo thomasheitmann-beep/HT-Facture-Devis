@@ -168,8 +168,7 @@ export function TvaTab({ facturesList, commandesList, fraisList, settings, compu
 
   return (
     <div>
-      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
-        <h2 className="text-xl font-semibold text-slate-800">TVA</h2>
+      <div className="flex items-center justify-end flex-wrap gap-3 mb-4">
         <SelecteurMois mois={mois} setMois={setMois} />
       </div>
 
@@ -369,8 +368,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
 
   return (
     <div>
-      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
-        <h2 className="text-xl font-semibold text-slate-800">Frais réels</h2>
+      <div className="flex items-center justify-end flex-wrap gap-3 mb-4">
         <SelecteurMois mois={mois} setMois={setMois} />
       </div>
 
