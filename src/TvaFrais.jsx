@@ -106,12 +106,16 @@ export function calculerTvaMois({ mois, facturesList, commandesList, fraisList, 
     .filter((x) => (x.date || "").startsWith(mois) && x.tvaRecuperable !== false)
     .map((x) => ({ id: x.id, numero: x.categorie, tiers: x.fournisseur, date: x.date, ht: r2(x.ht), tva: r2(x.tva), ttc: r2(x.ttc) }));
 
+  const parTaux = {};
+  fraisList.filter((x) => (x.date || "").startsWith(mois) && x.tvaRecuperable !== false).forEach((x) =>
+    ventilationFrais(x).forEach((l) => { if (l.tva > 0) parTaux[l.taux] = r2((parTaux[l.taux] || 0) + l.tva); }));
   const somme = (arr, k) => r2(arr.reduce((s, x) => s + (x[k] || 0), 0));
   const collectee = somme(encaissements, "tva");
   const deductible = r2(somme(commandes, "tva") + somme(frais, "tva"));
   return {
     encaissements, commandes, frais, acompleter,
     collectee, deductibleCommandes: somme(commandes, "tva"), deductibleFrais: somme(frais, "tva"), deductible,
+    fraisParTaux: parTaux,
     resultat: r2(collectee - deductible),
     baseHT: somme(encaissements, "ht"),
   };
@@ -138,6 +142,7 @@ export function TvaTab({ facturesList, commandesList, fraisList, settings, compu
     r.encaissements.forEach((x) => l.push(["TVA collectée (encaissement)", x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
     r.commandes.forEach((x) => l.push([`TVA déductible (commande ${x.nature.toLowerCase()})`, x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
     r.frais.forEach((x) => l.push(["TVA déductible (frais réel)", x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
+    Object.entries(r.fraisParTaux).sort((a, b) => b[0] - a[0]).forEach(([t, v]) => l.push([`dont frais réels à ${String(t).replace(".", ",")} %`, "", "", "", "", v, ""]));
     l.push([]);
     l.push(["TVA collectée", "", "", "", "", r.collectee, ""]);
     l.push(["TVA déductible", "", "", "", "", r.deductible, ""]);
@@ -217,6 +222,11 @@ export function TvaTab({ facturesList, commandesList, fraisList, settings, compu
       <Bloc titre="TVA collectée : factures encaissées dans le mois" lignes={r.encaissements} vide="Aucune facture payée ce mois-ci." />
       <Bloc titre="TVA déductible : commandes d'achat" lignes={r.commandes} vide="Aucune commande ce mois-ci (renseigner la date de facture fournisseur ou de règlement)." />
       <Bloc titre="TVA déductible : frais réels" lignes={r.frais} vide="Aucun frais saisi ce mois-ci." />
+      {Object.keys(r.fraisParTaux).length > 0 && (
+        <div className="-mt-2 mb-4 px-1 text-xs text-slate-500">
+          Frais réels par taux : {Object.entries(r.fraisParTaux).sort((a, b) => b[0] - a[0]).map(([t, v]) => `${String(t).replace(".", ",")} % : ${eur(v)}`).join(" · ")}
+        </div>
+      )}
       <p className="text-xs text-slate-400">Calcul indicatif à faire valider par ton comptable. Seules les factures au taux normal génèrent de la TVA : autoliquidation et exonération sont à 0.</p>
     </div>
   );
@@ -245,16 +255,52 @@ function redimensionner(fichier, maxCote, qualite) {
   });
 }
 
+const TAUX = [
+  { k: "20", t: 20, label: "20 %" },
+  { k: "10", t: 10, label: "10 %" },
+  { k: "55", t: 5.5, label: "5,5 %" },
+];
+
 const CHAMPS_LECTURE = [
   { key: "fournisseur", label: "Nom du fournisseur / commerçant" },
   { key: "date", label: "Date de la facture ou du ticket, au format AAAA-MM-JJ" },
-  { key: "ht", label: "Total hors taxes en euros" },
-  { key: "tva", label: "Montant total de TVA en euros (somme de tous les taux)" },
+  { key: "ht20", label: "Base hors taxes soumise à la TVA à 20 % (omettre si aucune)" },
+  { key: "tva20", label: "Montant de TVA à 20 % (omettre si aucune)" },
+  { key: "ht10", label: "Base hors taxes soumise à la TVA à 10 % (omettre si aucune)" },
+  { key: "tva10", label: "Montant de TVA à 10 % (omettre si aucune)" },
+  { key: "ht55", label: "Base hors taxes soumise à la TVA à 5,5 % (omettre si aucune)" },
+  { key: "tva55", label: "Montant de TVA à 5,5 % (omettre si aucune)" },
+  { key: "ht0", label: "Montant hors taxes sans TVA (0 %), omettre si aucun" },
   { key: "ttc", label: "Total TTC payé en euros" },
   { key: "categorie", label: "Catégorie de la dépense", options: CATEGORIES },
 ];
 
-const VIDE = { fournisseur: "", date: "", ht: "", tva: "", ttc: "", categorie: "Autre", tvaRecuperable: true };
+const CLES_MONTANTS = ["ht20", "tva20", "ht10", "tva10", "ht55", "tva55", "ht0"];
+const VIDE = { fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
+
+// Totaux HT / TVA / TTC d'après la ventilation saisie.
+function totauxChamps(c) {
+  const ht = r2(TAUX.reduce((s, x) => s + num(c["ht" + x.k]), 0) + num(c.ht0));
+  const tva = r2(TAUX.reduce((s, x) => s + num(c["tva" + x.k]), 0));
+  return { ht, tva, ttc: r2(ht + tva) };
+}
+// Ventilation enregistrée d'un frais (anciens frais sans ventilation : taux déduit du rapport TVA / HT).
+export function ventilationFrais(x) {
+  if (Array.isArray(x.ventil) && x.ventil.length) return x.ventil;
+  const ht = num(x.ht), tva = num(x.tva);
+  if (tva <= 0 || ht <= 0) return ht > 0 || num(x.ttc) > 0 ? [{ taux: 0, ht: ht || num(x.ttc), tva: 0 }] : [];
+  const ratio = (tva / ht) * 100;
+  const proche = [20, 10, 5.5].reduce((m, t) => (Math.abs(t - ratio) < Math.abs(m - ratio) ? t : m), 20);
+  return [{ taux: proche, ht, tva }];
+}
+const champsDepuisVentil = (x) => {
+  const c = { fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
+  ventilationFrais(x).forEach((l) => {
+    const k = l.taux === 20 ? "20" : l.taux === 10 ? "10" : l.taux === 5.5 ? "55" : null;
+    if (k) { c["ht" + k] = String(l.ht); c["tva" + k] = String(l.tva); } else c.ht0 = String(l.ht);
+  });
+  return c;
+};
 
 export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePhoto }) {
   const [mois, setMois] = useState(moisCourant());
@@ -289,14 +335,19 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           ...champs,
           fournisseur: v.fournisseur || "",
           date: /^\d{4}-\d{2}-\d{2}$/.test(v.date || "") ? v.date : champs.date,
-          ht: v.ht ?? "", tva: v.tva ?? "", ttc: v.ttc ?? "",
           categorie: CATEGORIES.includes(v.categorie) ? v.categorie : "Autre",
         };
-        incertains = j.incertains || [];
+        CLES_MONTANTS.forEach((k) => { champs[k] = v[k] ? String(num(v[k])) : ""; });
+        // Un taux avec base mais sans TVA lue : TVA calculée ; TTC lu différent du calcul : à vérifier.
+        TAUX.forEach((x) => { if (champs["ht" + x.k] && !champs["tva" + x.k]) champs["tva" + x.k] = String(r2((num(champs["ht" + x.k]) * x.t) / 100)); });
+        const tot = totauxChamps(champs);
+        const doute = [];
+        if (v.ttc && Math.abs(tot.ttc - num(v.ttc)) > 0.05) doute.push("ht20", "ht10", "ht55", "ht0");
+        incertains = [...(j.incertains || []), ...doute];
       } catch (e) {
         setErreur(`Lecture automatique impossible (${e.message}). Tu peux saisir les montants à la main, la photo est conservée.`);
       }
-      setBrouillon({ champs, photo: pourStock, incertains });
+      setBrouillon({ champs, photo: pourStock, incertains, manuel: {} });
     } catch (e) {
       setErreur(e.message || "Photo illisible.");
     } finally {
@@ -307,19 +358,27 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
 
   const majChamp = (k, v) => setBrouillon((b) => {
     const champs = { ...b.champs, [k]: v };
-    // Complète le champ manquant parmi HT / TVA / TTC.
-    const ht = num(champs.ht), tva = num(champs.tva), ttc = num(champs.ttc);
-    if (k === "ht" || k === "tva") { if (champs.ht !== "" && champs.tva !== "") champs.ttc = String(r2(ht + tva)); }
-    if (k === "ttc" && champs.ttc !== "" && champs.ht !== "" && champs.tva === "") champs.tva = String(r2(ttc - ht));
-    return { ...b, champs, incertains: b.incertains.filter((x) => x !== k) };
+    const manuel = { ...(b.manuel || {}) };
+    const m = /^(ht|tva)(20|10|55)$/.exec(k);
+    if (m && m[1] === "tva") manuel[m[2]] = true;
+    if (m && m[1] === "ht" && !manuel[m[2]]) {
+      const t = TAUX.find((x) => x.k === m[2]).t;
+      champs["tva" + m[2]] = v === "" ? "" : String(r2((num(v) * t) / 100));
+    }
+    return { ...b, champs, manuel, incertains: b.incertains.filter((x) => x !== k) };
   });
 
   const valider = async () => {
     const c = brouillon.champs;
     if (!c.date) { setErreur("Indique la date."); return; }
-    if (!(num(c.ttc) > 0)) { setErreur("Indique le montant TTC."); return; }
+    const tot = totauxChamps(c);
+    if (!(tot.ttc > 0)) { setErreur("Indique au moins une base HT avec son taux de TVA."); return; }
     const id = brouillon.id || uid();
-    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: r2(num(c.ht)), tva: r2(num(c.tva)), ttc: r2(num(c.ttc)), tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto) };
+    const ventil = [
+      ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
+      ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
+    ];
+    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto) };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
@@ -328,7 +387,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
     setBrouillon(null); setErreur("");
   };
 
-  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, photo: null, incertains: [], champs: { fournisseur: x.fournisseur, date: x.date, ht: String(x.ht), tva: String(x.tva), ttc: String(x.ttc), categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false } });
+  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, photo: null, incertains: [], manuel: { 20: true, 10: true, 55: true }, champs: champsDepuisVentil(x) });
   const supprimer = async (x) => {
     if (!window.confirm(`Supprimer ce frais (${x.fournisseur || x.categorie}, ${eur(x.ttc)}) ?`)) return;
     saveFrais(fraisList.filter((y) => y.id !== x.id));
@@ -340,8 +399,12 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
   };
 
   const exporter = async () => {
-    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "TVA récupérable", "Photo"]];
-    duMois.forEach((x) => l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.jpg` : ""]));
+    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Photo"]];
+    duMois.forEach((x) => {
+      const v = (t) => ventilationFrais(x).filter((y) => y.taux === t);
+      const h = (t) => v(t).reduce((s, y) => s + y.ht, 0), tv = (t) => v(t).reduce((s, y) => s + y.tva, 0);
+      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.jpg` : ""]);
+    });
     const avecPhotos = duMois.some((x) => x.photo);
     if (!avecPhotos) { telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `Frais_reels_${mois}.csv`); return; }
     try {
@@ -366,6 +429,11 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
     </label>
   );
 
+  const inputMontant = (k) => (
+    <input type="text" inputMode="decimal" value={brouillon.champs[k]} onChange={(e) => majChamp(k, e.target.value)}
+      className={`${inputCls} ${brouillon.incertains.includes(k) ? "border-amber-400 bg-amber-50" : ""}`} aria-label={k} />
+  );
+
   return (
     <div>
       <div className="flex items-center justify-end flex-wrap gap-3 mb-4">
@@ -382,7 +450,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <button className={`${btnCls} bg-slate-900 hover:bg-slate-800 text-white font-semibold flex-1 sm:flex-none`} disabled={lecture} onClick={() => fichier.current?.click()}>
             <Camera size={16} /> {lecture ? "Lecture en cours…" : "Photographier une facture"}
           </button>
-          <button className={btnOutline} onClick={() => setBrouillon({ champs: { ...VIDE, date: new Date().toISOString().slice(0, 10) }, photo: null, incertains: [] })}><Plus size={15} /> Saisie manuelle</button>
+          <button className={btnOutline} onClick={() => setBrouillon({ champs: { ...VIDE, date: new Date().toISOString().slice(0, 10) }, photo: null, incertains: [], manuel: {} })}><Plus size={15} /> Saisie manuelle</button>
           <button className={btnOutline} onClick={exporter} disabled={duMois.length === 0}><Download size={15} /> Export du mois</button>
         </div>
       </div>
@@ -400,15 +468,32 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {champ({ k: "fournisseur", label: "Fournisseur" })}
             {champ({ k: "date", label: "Date", type: "date" })}
-            {champ({ k: "ht", label: "Montant HT (€)", inputMode: "decimal" })}
-            {champ({ k: "tva", label: "TVA (€)", inputMode: "decimal" })}
-            {champ({ k: "ttc", label: "Montant TTC (€)", inputMode: "decimal" })}
             <label className="flex flex-col gap-1 text-sm min-w-0">
               <span className="font-medium text-slate-500">Catégorie</span>
               <select className={inputCls} value={brouillon.champs.categorie} onChange={(e) => majChamp("categorie", e.target.value)}>
                 {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
               </select>
             </label>
+          </div>
+          <div className="mt-4">
+            <div className="text-sm font-medium text-slate-500 mb-1">Ventilation par taux de TVA</div>
+            <div className="grid grid-cols-[3.5rem_1fr_1fr] gap-x-2 gap-y-2 items-center">
+              <span /><span className="text-xs text-slate-400">Base HT (€)</span><span className="text-xs text-slate-400">TVA (€)</span>
+              {TAUX.map((x) => (
+                <React.Fragment key={x.k}>
+                  <span className="text-sm text-slate-700">{x.label}</span>
+                  {inputMontant("ht" + x.k)}
+                  {inputMontant("tva" + x.k)}
+                </React.Fragment>
+              ))}
+              <span className="text-sm text-slate-700">0 %</span>
+              {inputMontant("ht0")}
+              <span className="text-xs text-slate-400">sans TVA</span>
+            </div>
+            <div className="mt-3 flex justify-between items-center bg-slate-50 rounded-lg px-3 py-2 text-sm">
+              <span className="text-slate-500">HT {eur(totauxChamps(brouillon.champs).ht)} · TVA {eur(totauxChamps(brouillon.champs).tva)}</span>
+              <span className="font-semibold text-slate-800">TTC {eur(totauxChamps(brouillon.champs).ttc)}</span>
+            </div>
           </div>
           <label className="flex items-center gap-2 text-sm text-slate-600 mt-3">
             <input type="checkbox" checked={brouillon.champs.tvaRecuperable !== false} onChange={(e) => majChamp("tvaRecuperable", e.target.checked)} />
@@ -428,7 +513,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div key={x.id} className="p-3 flex items-center gap-3">
             <button className="min-w-0 flex-1 text-left" onClick={() => modifier(x)}>
               <div className="text-sm text-slate-800 truncate">{x.categorie}{x.fournisseur ? ` · ${x.fournisseur}` : ""}</div>
-              <div className="text-xs text-slate-400">{fdate(x.date)} · HT {eur(x.ht)}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
+              <div className="text-xs text-slate-400">{fdate(x.date)} · HT {eur(x.ht)}{(() => { const t = ventilationFrais(x).filter((l) => l.tva > 0).map((l) => String(l.taux).replace(".", ",") + " %"); return t.length > 1 ? ` · TVA ${t.join(" + ")}` : ""; })()}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
             </button>
             <div className="text-right whitespace-nowrap tabular-nums">
               <div className="text-sm font-medium text-slate-800">{eur(x.ttc)}</div>

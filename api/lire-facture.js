@@ -47,8 +47,8 @@ ${liste}
 Règles :
 - N'invente rien. Un champ absent ou illisible est simplement omis.
 - Montants : nombres sans symbole ni espace, séparateur décimal point (ex. 148.80).
-- Si plusieurs taux de TVA figurent sur le document, "tva" est la somme des montants de TVA, "ht" la somme des bases HT.
-- Si seul le TTC est lisible, omets "ht" et "tva".
+- Ventile par taux de TVA : chaque base HT va avec la TVA de son taux (20 %, 10 %, 5,5 %). Utilise le récapitulatif de TVA du document s'il existe, sinon les lignes. Un taux absent est omis.
+- Si le document n'indique que le total TTC et un seul taux, déduis la base HT et la TVA de ce taux.
 - Mets dans "incertains" les clés dont la lecture est douteuse (caractères effacés, reflet, déduction).
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
 {"valeurs": {"cle": "valeur"}, "incertains": ["cle"]}\nPas de retour à la ligne à l'intérieur des valeurs, aucun autre champ.`;
