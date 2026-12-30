@@ -39,7 +39,7 @@ function consigne({ champs }) {
     const opts = Array.isArray(c.options) && c.options.length ? ` — valeurs possibles (choisir exactement l'une d'elles) : ${c.options.slice(0, 50).join(" | ")}` : "";
     return `- "${c.key}" : ${c.label}${opts}`;
   }).join("\n");
-  return `La photo montre une facture, un ticket de caisse ou un reçu d'une dépense professionnelle (entreprise française de maintenance électrique).
+  return `Le document (photo ou PDF) montre une facture, un ticket de caisse ou un reçu d'une dépense professionnelle (entreprise française de maintenance électrique).
 
 Remplis UNIQUEMENT les champs suivants, à partir de ce qui est réellement lisible sur la photo :
 ${liste}
@@ -67,7 +67,7 @@ export default async function handler(req, res) {
   }
   if (!process.env.ANTHROPIC_API_KEY) { res.status(500).json({ erreur: "Clé ANTHROPIC_API_KEY absente des réglages Vercel." }); return; }
   const { image, mediaType = "image/jpeg", champs = [] } = req.body || {};
-  if (!image || typeof image !== "string" || image.length > 6000000) { res.status(400).json({ erreur: "Photo absente ou trop volumineuse." }); return; }
+  if (!image || typeof image !== "string" || image.length > 6000000) { res.status(400).json({ erreur: "Fichier absent ou trop volumineux." }); return; }
   const champsOk = (Array.isArray(champs) ? champs : []).filter((c) => c && typeof c.key === "string").slice(0, 60);
   if (!champsOk.length) { res.status(400).json({ erreur: "Aucun champ à remplir." }); return; }
   try {
@@ -78,7 +78,7 @@ export default async function handler(req, res) {
         model: MODELE,
         max_tokens: 1000,
         messages: [{ role: "user", content: [
-          { type: "image", source: { type: "base64", media_type: mediaType, data: image } },
+          { type: mediaType === "application/pdf" ? "document" : "image", source: { type: "base64", media_type: mediaType === "application/pdf" ? "application/pdf" : mediaType, data: image } },
           { type: "text", text: consigne({ champs: champsOk }) },
         ] }],
       }),

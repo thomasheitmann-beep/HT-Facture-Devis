@@ -236,6 +236,15 @@ export function TvaTab({ facturesList, commandesList, fraisList, settings, compu
 /* Onglet Frais réels                                                      */
 /* ---------------------------------------------------------------------- */
 
+function lireBase64(fichier) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(new Error("Fichier illisible."));
+    r.readAsDataURL(fichier);
+  });
+}
+
 const CATEGORIES = ["Carburant", "Péages", "Outillage", "Matériel", "Hébergement", "Repas", "Fournitures", "Logiciels / abonnements", "Autre"];
 
 function redimensionner(fichier, maxCote, qualite) {
@@ -318,7 +327,17 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
     if (!f) return;
     setErreur(""); setLecture(true);
     try {
-      const [pourIA, pourStock] = await Promise.all([redimensionner(f, 1800, 0.8), redimensionner(f, 1100, 0.6)]);
+      const estPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name || "");
+      let pourIA, pourStock = null, typeFichier = "image";
+      if (estPdf) {
+        if (f.size > 3 * 1024 * 1024) throw new Error("PDF trop lourd (3 Mo maximum). Prends-le en photo ou réduis sa taille.");
+        pourIA = await lireBase64(f);
+        typeFichier = "pdf";
+        // Conservé avec le frais seulement s'il est assez léger pour la base (1 Mo par enregistrement).
+        pourStock = pourIA.length < 900000 ? pourIA : null;
+      } else {
+        [pourIA, pourStock] = await Promise.all([redimensionner(f, 1800, 0.8), redimensionner(f, 1100, 0.6)]);
+      }
       const jeton = await auth.currentUser?.getIdToken();
       let champs = { ...VIDE, date: new Date().toISOString().slice(0, 10) };
       let incertains = [];
@@ -326,7 +345,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
         const rep = await fetch("/api/lire-facture", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${jeton || ""}` },
-          body: JSON.stringify({ image: pourIA, mediaType: "image/jpeg", champs: CHAMPS_LECTURE }),
+          body: JSON.stringify({ image: pourIA, mediaType: estPdf ? "application/pdf" : "image/jpeg", champs: CHAMPS_LECTURE }),
         });
         const j = await rep.json().catch(() => ({}));
         if (!rep.ok) throw new Error(j.erreur || `Erreur ${rep.status}`);
@@ -347,7 +366,8 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       } catch (e) {
         setErreur(`Lecture automatique impossible (${e.message}). Tu peux saisir les montants à la main, la photo est conservée.`);
       }
-      setBrouillon({ champs, photo: pourStock, incertains, manuel: {} });
+      setBrouillon({ champs, photo: pourStock, photoType: typeFichier, incertains, manuel: {} });
+      if (estPdf && !pourStock) setErreur((e0) => e0 || "PDF lu, mais trop lourd pour être conservé avec le frais : garde-le de ton côté.");
     } catch (e) {
       setErreur(e.message || "Photo illisible.");
     } finally {
@@ -378,7 +398,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
       ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
     ];
-    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto) };
+    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
@@ -387,15 +407,23 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
     setBrouillon(null); setErreur("");
   };
 
-  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, photo: null, incertains: [], manuel: { 20: true, 10: true, 55: true }, champs: champsDepuisVentil(x) });
+  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, aPhotoType: x.photoType, photo: null, incertains: [], manuel: { 20: true, 10: true, 55: true }, champs: champsDepuisVentil(x) });
   const supprimer = async (x) => {
     if (!window.confirm(`Supprimer ce frais (${x.fournisseur || x.categorie}, ${eur(x.ttc)}) ?`)) return;
     saveFrais(fraisList.filter((y) => y.id !== x.id));
     try { if (x.photo) await deletePhoto(x.id); } catch (e) { /* sans importance */ }
   };
   const voirPhoto = async (x) => {
-    try { const p = await loadPhoto(x.id); if (p) setVue({ src: `data:image/jpeg;base64,${p}`, titre: `${x.fournisseur || x.categorie} · ${fdate(x.date)}` }); else setErreur("Photo introuvable."); }
-    catch (e) { setErreur("Photo illisible : " + (e.message || e)); }
+    try {
+      const p = await loadPhoto(x.id);
+      if (!p) { setErreur("Fichier introuvable."); return; }
+      const titre = `${x.fournisseur || x.categorie} · ${fdate(x.date)}`;
+      if (x.photoType === "pdf") {
+        const bin = atob(p); const oct = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) oct[i] = bin.charCodeAt(i);
+        setVue({ pdf: URL.createObjectURL(new Blob([oct], { type: "application/pdf" })), titre });
+      } else setVue({ src: `data:image/jpeg;base64,${p}`, titre });
+    } catch (e) { setErreur("Fichier illisible : " + (e.message || e)); }
   };
 
   const exporter = async () => {
@@ -403,7 +431,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
     duMois.forEach((x) => {
       const v = (t) => ventilationFrais(x).filter((y) => y.taux === t);
       const h = (t) => v(t).reduce((s, y) => s + y.ht, 0), tv = (t) => v(t).reduce((s, y) => s + y.tva, 0);
-      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.jpg` : ""]);
+      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}` : ""]);
     });
     const avecPhotos = duMois.some((x) => x.photo);
     if (!avecPhotos) { telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `Frais_reels_${mois}.csv`); return; }
@@ -415,7 +443,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       for (const x of duMois) {
         if (!x.photo) continue;
         const p = await loadPhoto(x.id);
-        if (p) zip.file(`photos/${x.date}_${x.id.slice(-5)}.jpg`, p, { base64: true });
+        if (p) zip.file(`photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}`, p, { base64: true });
       }
       telecharger(await zip.generateAsync({ type: "blob" }), `Frais_reels_${mois}.zip`);
     } catch (e) { setErreur("Export impossible : " + (e.message || e)); }
@@ -446,9 +474,9 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">dont TVA récupérable</div><div className="text-xl font-semibold text-slate-800 tabular-nums">{eur(totalTva)}</div></div>
         </div>
         <div className="mt-3 flex gap-2 flex-wrap">
-          <input ref={fichier} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => lirePhoto(e.target.files?.[0])} />
+          <input ref={fichier} type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => lirePhoto(e.target.files?.[0])} />
           <button className={`${btnCls} bg-slate-900 hover:bg-slate-800 text-white font-semibold flex-1 sm:flex-none`} disabled={lecture} onClick={() => fichier.current?.click()}>
-            <Camera size={16} /> {lecture ? "Lecture en cours…" : "Photographier une facture"}
+            <Camera size={16} /> {lecture ? "Lecture en cours…" : "Photo, image ou PDF"}
           </button>
           <button className={btnOutline} onClick={() => setBrouillon({ champs: { ...VIDE, date: new Date().toISOString().slice(0, 10) }, photo: null, incertains: [], manuel: {} })}><Plus size={15} /> Saisie manuelle</button>
           <button className={btnOutline} onClick={exporter} disabled={duMois.length === 0}><Download size={15} /> Export du mois</button>
@@ -502,7 +530,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div className="flex gap-2 mt-4">
             <button className={btnPrimary} onClick={valider}><Check size={15} /> Valider</button>
             <button className={btnOutline} onClick={() => { setBrouillon(null); setErreur(""); }}>Annuler</button>
-            {!brouillon.id && <button className={btnOutline} onClick={() => fichier.current?.click()}><Camera size={15} /> Reprendre la photo</button>}
+            {!brouillon.id && <button className={btnOutline} onClick={() => fichier.current?.click()}><Camera size={15} /> Autre photo</button>}
           </div>
         </div>
       )}
@@ -528,7 +556,11 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       {vue && (
         <div className="fixed inset-0 z-50 bg-black/70 flex flex-col items-center justify-center p-4" onClick={() => setVue(null)}>
           <div className="text-white text-sm mb-2">{vue.titre}</div>
-          <img src={vue.src} alt="Facture" className="max-h-[80vh] max-w-full rounded-lg bg-white" />
+          {vue.pdf ? (
+            <a href={vue.pdf} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="px-4 py-3 rounded-lg bg-amber-500 text-slate-900 font-semibold text-sm">Ouvrir le PDF</a>
+          ) : (
+            <img src={vue.src} alt="Facture" className="max-h-[80vh] max-w-full rounded-lg bg-white" />
+          )}
           <button className="mt-3 px-4 py-2 rounded-lg bg-white text-slate-800 text-sm" onClick={() => setVue(null)}>Fermer</button>
         </div>
       )}
