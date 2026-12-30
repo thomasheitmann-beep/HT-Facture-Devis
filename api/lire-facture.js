@@ -51,7 +51,7 @@ Règles :
 - Si seul le TTC est lisible, omets "ht" et "tva".
 - Mets dans "incertains" les clés dont la lecture est douteuse (caractères effacés, reflet, déduction).
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
-{"valeurs": {"cle": "valeur"}, "incertains": ["cle"], "texte": "transcription brute du document", "commentaire": "remarque utile éventuelle, sinon chaîne vide"}`;
+{"valeurs": {"cle": "valeur"}, "incertains": ["cle"]}\nPas de retour à la ligne à l'intérieur des valeurs, aucun autre champ.`;
 }
 
 export default async function handler(req, res) {
@@ -76,7 +76,7 @@ export default async function handler(req, res) {
       headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: MODELE,
-        max_tokens: 2000,
+        max_tokens: 1000,
         messages: [{ role: "user", content: [
           { type: "image", source: { type: "base64", media_type: mediaType, data: image } },
           { type: "text", text: consigne({ champs: champsOk }) },
@@ -88,7 +88,9 @@ export default async function handler(req, res) {
     const texte = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
     const debut = texte.indexOf("{"), fin = texte.lastIndexOf("}");
     if (debut < 0 || fin < debut) { res.status(502).json({ erreur: "Réponse illisible, réessayez avec une photo plus nette." }); return; }
-    const out = JSON.parse(texte.slice(debut, fin + 1));
+    let out;
+    try { out = JSON.parse(texte.slice(debut, fin + 1).replace(/[\r\n]+/g, " ")); }
+    catch (e) { console.error("Réponse non JSON :", texte.slice(0, 500)); res.status(502).json({ erreur: "Réponse illisible, réessayez avec une photo plus nette." }); return; }
     const cles = new Set(champsOk.map((c) => c.key));
     const valeurs = {};
     Object.entries(out.valeurs || {}).forEach(([k, v]) => { if (cles.has(k) && v !== null && v !== undefined && String(v).trim() !== "") valeurs[k] = String(v).trim(); });
@@ -99,6 +101,7 @@ export default async function handler(req, res) {
       commentaire: String(out.commentaire || ""),
     });
   } catch (e) {
-    res.status(500).json({ erreur: "Lecture impossible pour le moment, réessayez." });
+    console.error("lire-facture :", e && e.message);
+    res.status(500).json({ erreur: `Lecture impossible pour le moment (${(e && e.message) || "erreur inconnue"}).` });
   }
 }
