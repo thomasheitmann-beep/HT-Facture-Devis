@@ -245,7 +245,13 @@ function lireBase64(fichier) {
   });
 }
 
-const CATEGORIES = ["Carburant", "Péages", "Outillage", "Matériel", "Hébergement", "Repas", "Fournitures", "Logiciels / abonnements", "Autre"];
+const CATEGORIES = [
+  "Carburant", "Péages", "Entretien véhicule", "Outillage", "Matériel", "EPI / vêtements de travail", "Fournitures",
+  "Hébergement", "Repas", "Cadeaux clients", "Invitations / réceptions", "Formation", "Documentation",
+  "Téléphone / internet", "Logiciels / abonnements", "Assurances", "Frais bancaires", "Autre",
+];
+// Catégories dont la TVA demande une vérification particulière (plafonds, justification des invités…).
+const CATEGORIES_TVA_A_VERIFIER = ["Cadeaux clients", "Invitations / réceptions", "Repas", "Hébergement"];
 
 function redimensionner(fichier, maxCote, qualite) {
   return new Promise((resolve, reject) => {
@@ -283,6 +289,7 @@ const CHAMPS_LECTURE = [
   { key: "ttc", label: "Total TTC payé en euros" },
   { key: "categorie", label: "Catégorie de la dépense", options: CATEGORIES },
 ];
+const champsLecture = (cats) => CHAMPS_LECTURE.map((c) => (c.key === "categorie" ? { ...c, options: cats } : c));
 
 const CLES_MONTANTS = ["ht20", "tva20", "ht10", "tva10", "ht55", "tva55", "ht0"];
 const VIDE = { devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
@@ -318,6 +325,11 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
   const [brouillon, setBrouillon] = useState(null); // { champs, photo (base64), incertains, id? }
   const [lecture, setLecture] = useState(false);
   const [erreur, setErreur] = useState("");
+  const [nouvCat, setNouvCat] = useState(false);
+  const toutesCategories = useMemo(() => {
+    const perso = [...new Set(fraisList.map((x) => x.categorie).filter((c) => c && !CATEGORIES.includes(c)))].sort((a, b) => a.localeCompare(b, "fr"));
+    return [...CATEGORIES.filter((c) => c !== "Autre"), ...perso, "Autre"];
+  }, [fraisList]);
   const [vue, setVue] = useState(null); // { src } photo affichée
   const fichier = useRef(null);
 
@@ -347,7 +359,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
         const rep = await fetch("/api/lire-facture", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${jeton || ""}` },
-          body: JSON.stringify({ image: pourIA, mediaType: estPdf ? "application/pdf" : "image/jpeg", champs: CHAMPS_LECTURE }),
+          body: JSON.stringify({ image: pourIA, mediaType: estPdf ? "application/pdf" : "image/jpeg", champs: champsLecture(toutesCategories) }),
         });
         const j = await rep.json().catch(() => ({}));
         if (!rep.ok) throw new Error(j.erreur || `Erreur ${rep.status}`);
@@ -356,7 +368,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           ...champs,
           fournisseur: v.fournisseur || "",
           date: /^\d{4}-\d{2}-\d{2}$/.test(v.date || "") ? v.date : champs.date,
-          categorie: CATEGORIES.includes(v.categorie) ? v.categorie : "Autre",
+          categorie: toutesCategories.includes(v.categorie) ? v.categorie : "Autre",
         };
         CLES_MONTANTS.forEach((k) => { champs[k] = v[k] ? String(num(v[k])) : ""; });
         // Un taux avec base mais sans TVA lue : TVA calculée ; TTC lu différent du calcul : à vérifier.
@@ -400,16 +412,16 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
       ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
     ];
-    const item = { id, devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
+    const item = { id, devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: (c.categorie || "").trim() || "Autre", ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
     saveFrais(brouillon.id ? fraisList.map((x) => (x.id === id ? item : x)) : [item, ...fraisList]);
     if (item.date.slice(0, 7) !== mois) setMois(item.date.slice(0, 7));
-    setBrouillon(null); setErreur("");
+    setBrouillon(null); setNouvCat(false); setErreur("");
   };
 
-  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, aPhotoType: x.photoType, photo: null, incertains: [], manuel: { 20: true, 10: true, 55: true }, champs: champsDepuisVentil(x) });
+  const modifier = (x) => { setNouvCat(false); setBrouillon({ id: x.id, aPhoto: x.photo, aPhotoType: x.photoType, photo: null, incertains: [], manuel: { 20: true, 10: true, 55: true }, champs: champsDepuisVentil(x) }); };
   const supprimer = async (x) => {
     if (!window.confirm(`Supprimer ce frais (${x.fournisseur || x.categorie}, ${eur(x.ttc)}) ?`)) return;
     saveFrais(fraisList.filter((y) => y.id !== x.id));
@@ -507,9 +519,12 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
             </label>
             <label className="flex flex-col gap-1 text-sm min-w-0">
               <span className="font-medium text-slate-500">Catégorie</span>
-              <select className={inputCls} value={brouillon.champs.categorie} onChange={(e) => majChamp("categorie", e.target.value)}>
-                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              <select className={inputCls} value={nouvCat ? "__new__" : brouillon.champs.categorie}
+                onChange={(e) => { if (e.target.value === "__new__") { setNouvCat(true); majChamp("categorie", ""); } else { setNouvCat(false); majChamp("categorie", e.target.value); } }}>
+                {toutesCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                <option value="__new__">+ Nouvelle catégorie…</option>
               </select>
+              {nouvCat && <input className={inputCls} autoFocus placeholder="Nom de la catégorie" value={brouillon.champs.categorie} onChange={(e) => majChamp("categorie", e.target.value)} />}
             </label>
           </div>
           <div className="mt-4">
@@ -532,13 +547,18 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
               <span className="font-semibold text-slate-800">TTC {eur(totauxChamps(brouillon.champs).ttc)}</span>
             </div>
           </div>
+          {CATEGORIES_TVA_A_VERIFIER.includes(brouillon.champs.categorie) && (
+            <div className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              TVA à vérifier avec ton comptable pour « {brouillon.champs.categorie} » (plafonds, justification, récupérable ou non).
+            </div>
+          )}
           <label className="flex items-center gap-2 text-sm text-slate-600 mt-3">
             <input type="checkbox" checked={brouillon.champs.tvaRecuperable !== false} onChange={(e) => majChamp("tvaRecuperable", e.target.checked)} />
             TVA récupérable (à décocher si ton comptable l'exclut, par exemple certains carburants)
           </label>
           <div className="flex gap-2 mt-4">
             <button className={btnPrimary} onClick={valider}><Check size={15} /> Valider</button>
-            <button className={btnOutline} onClick={() => { setBrouillon(null); setErreur(""); }}>Annuler</button>
+            <button className={btnOutline} onClick={() => { setBrouillon(null); setNouvCat(false); setErreur(""); }}>Annuler</button>
             {!brouillon.id && <button className={btnOutline} onClick={() => fichier.current?.click()}><Camera size={15} /> Autre photo</button>}
           </div>
         </div>
