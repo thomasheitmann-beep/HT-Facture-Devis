@@ -1,0 +1,454 @@
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import { auth } from "./firebase.js";
+import { ChevronLeft, ChevronRight, Camera, Download, Check, Trash2, Plus, X, AlertTriangle, Image as ImageIcon } from "lucide-react";
+
+/* ---------------------------------------------------------------------- */
+/* Onglets « TVA » (mensuelle, à l'encaissement) et « Frais réels »        */
+/* ---------------------------------------------------------------------- */
+
+const eur = (n) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(Number.isFinite(n) ? n : 0);
+const fdate = (iso) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return isNaN(d) ? "—" : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+};
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const num = (v) => {
+  const n = parseFloat(String(v ?? "").replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : 0;
+};
+const moisCourant = () => new Date().toISOString().slice(0, 7);
+const decalerMois = (m, delta) => {
+  const [y, mo] = m.split("-").map(Number);
+  const d = new Date(y, mo - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+const libelleMois = (m) => {
+  const [y, mo] = m.split("-").map(Number);
+  const s = new Date(y, mo - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+function telecharger(blob, nom) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = nom;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function csv(lignes) {
+  const cell = (v) => {
+    const s = typeof v === "number" ? String(v).replace(".", ",") : String(v ?? "");
+    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return "\ufeff" + lignes.map((l) => l.map(cell).join(";")).join("\r\n");
+}
+
+const inputCls = "border border-slate-300 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 bg-white w-full min-w-0";
+const btnCls = "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm transition-colors min-h-[40px]";
+const btnPrimary = `${btnCls} bg-amber-500 hover:bg-amber-600 text-slate-900 font-semibold`;
+const btnOutline = `${btnCls} bg-white hover:bg-slate-50 text-slate-700 border border-slate-300`;
+
+function SelecteurMois({ mois, setMois }) {
+  return (
+    <div className="flex items-center gap-1">
+      <button className={`${btnOutline} px-2`} onClick={() => setMois(decalerMois(mois, -1))} aria-label="Mois précédent"><ChevronLeft size={16} /></button>
+      <input
+        type="month"
+        value={mois}
+        onChange={(e) => e.target.value && setMois(e.target.value)}
+        className="sr-only"
+        id="sel-mois"
+        aria-label="Choisir le mois"
+      />
+      <label htmlFor="sel-mois" className="font-semibold text-slate-800 px-2 min-w-[8.5rem] text-center cursor-pointer">{libelleMois(mois)}</label>
+      <button className={`${btnOutline} px-2`} onClick={() => setMois(decalerMois(mois, 1))} aria-label="Mois suivant"><ChevronRight size={16} /></button>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Calcul de la TVA d'un mois                                              */
+/* ---------------------------------------------------------------------- */
+
+// Commande d'achat : date qui rend la TVA déductible (matériel = facture/livraison, prestation = règlement).
+export function dateTvaCommande(c) {
+  return (c.natureTva === "Prestation" ? c.dateReglement : c.dateFactureFournisseur) || "";
+}
+
+export function calculerTvaMois({ mois, facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients = [], fournisseurs = [] }) {
+  const nomClient = (id) => clients.find((c) => c.id === id)?.societe || "";
+  const nomFourn = (id) => fournisseurs.find((f) => f.id === id)?.raisonSociale || "";
+
+  const encaissements = facturesList
+    .filter((f) => f.statut === "Payée" && (f.datePaiement || "").startsWith(mois))
+    .map((f) => {
+      const t = computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings));
+      return { id: f.id, numero: f.numero, tiers: nomClient(f.clientId), date: f.datePaiement, ht: r2(t.totalHT), tva: r2(t.tva), ttc: r2(t.ttc), taux: docTaux(f, settings), regime: f.regimeTva };
+    });
+
+  const commandes = [];
+  const acompleter = [];
+  commandesList.forEach((c) => {
+    if (c.statut === "Brouillon" || c.statut === "Annulée") return;
+    const t = computeTotals(c.lignes, c.remiseGlobale, docTaux(c, settings));
+    const d = dateTvaCommande(c);
+    const ligne = { id: c.id, numero: c.numero, tiers: nomFourn(c.fournisseurId), date: d, nature: c.natureTva || "Matériel", ht: r2(t.totalHT), tva: r2(t.tva), ttc: r2(t.ttc) };
+    if (!d) {
+      if (c.statut === "Reçue" && t.tva > 0) acompleter.push(ligne);
+      return;
+    }
+    if (d.startsWith(mois)) commandes.push(ligne);
+  });
+
+  const frais = fraisList
+    .filter((x) => (x.date || "").startsWith(mois) && x.tvaRecuperable !== false)
+    .map((x) => ({ id: x.id, numero: x.categorie, tiers: x.fournisseur, date: x.date, ht: r2(x.ht), tva: r2(x.tva), ttc: r2(x.ttc) }));
+
+  const somme = (arr, k) => r2(arr.reduce((s, x) => s + (x[k] || 0), 0));
+  const collectee = somme(encaissements, "tva");
+  const deductible = r2(somme(commandes, "tva") + somme(frais, "tva"));
+  return {
+    encaissements, commandes, frais, acompleter,
+    collectee, deductibleCommandes: somme(commandes, "tva"), deductibleFrais: somme(frais, "tva"), deductible,
+    resultat: r2(collectee - deductible),
+    baseHT: somme(encaissements, "ht"),
+  };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Onglet TVA                                                              */
+/* ---------------------------------------------------------------------- */
+
+export function TvaTab({ facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs, tvaDecl, saveTvaDecl }) {
+  const [mois, setMois] = useState(moisCourant());
+  const r = useMemo(
+    () => calculerTvaMois({ mois, facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs }),
+    [mois, facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs]
+  );
+  const decl = tvaDecl[mois] || null;
+  const aPayer = r.resultat >= 0;
+
+  const marquer = () => saveTvaDecl({ ...tvaDecl, [mois]: { declaree: true, date: new Date().toISOString().slice(0, 10), montant: r.resultat } });
+  const annulerDecl = () => { const c = { ...tvaDecl }; delete c[mois]; saveTvaDecl(c); };
+
+  const exporter = () => {
+    const l = [["Type", "Date", "Pièce", "Tiers / libellé", "HT", "TVA", "TTC"]];
+    r.encaissements.forEach((x) => l.push(["TVA collectée (encaissement)", x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
+    r.commandes.forEach((x) => l.push([`TVA déductible (commande ${x.nature.toLowerCase()})`, x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
+    r.frais.forEach((x) => l.push(["TVA déductible (frais réel)", x.date, x.numero, x.tiers, x.ht, x.tva, x.ttc]));
+    l.push([]);
+    l.push(["TVA collectée", "", "", "", "", r.collectee, ""]);
+    l.push(["TVA déductible", "", "", "", "", r.deductible, ""]);
+    l.push([aPayer ? "TVA à payer" : "Crédit de TVA", "", "", "", "", Math.abs(r.resultat), ""]);
+    telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `TVA_${mois}.csv`);
+  };
+
+  const Bloc = ({ titre, lignes, vide }) => (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
+      <div className="font-semibold text-slate-800 mb-2">{titre}</div>
+      {lignes.length === 0 ? (
+        <div className="text-sm text-slate-400 py-2">{vide}</div>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {lignes.map((x) => (
+            <div key={x.id} className="py-2 flex items-start justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <div className="text-slate-800 truncate">{x.numero}{x.tiers ? ` · ${x.tiers}` : ""}</div>
+                <div className="text-xs text-slate-400">{fdate(x.date)}{x.nature ? ` · ${x.nature}` : ""} · {eur(x.ttc)} TTC</div>
+              </div>
+              <div className="text-right whitespace-nowrap font-medium text-slate-800 tabular-nums">{eur(x.tva)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+        <h2 className="text-xl font-semibold text-slate-800">TVA</h2>
+        <SelecteurMois mois={mois} setMois={setMois} />
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-slate-50 rounded-lg p-3">
+            <div className="text-xs text-slate-500">TVA collectée (encaissée)</div>
+            <div className="text-xl font-semibold text-slate-800 tabular-nums">{eur(r.collectee)}</div>
+          </div>
+          <div className="bg-slate-50 rounded-lg p-3">
+            <div className="text-xs text-slate-500">TVA déductible</div>
+            <div className="text-xl font-semibold text-slate-800 tabular-nums">{eur(r.deductible)}</div>
+          </div>
+        </div>
+        <div className={`mt-3 rounded-lg p-3 flex items-center justify-between gap-3 ${aPayer ? "bg-amber-50 border border-amber-200" : "bg-emerald-50 border border-emerald-200"}`}>
+          <span className="text-sm font-medium text-slate-700">{aPayer ? "TVA à payer" : "Crédit de TVA"}</span>
+          <span className="text-2xl font-semibold text-slate-900 tabular-nums">{eur(Math.abs(r.resultat))}</span>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
+          {decl?.declaree ? (
+            <span className="text-sm text-emerald-700 flex items-center gap-1.5"><Check size={15} /> Déclarée le {fdate(decl.date)} ({eur(decl.montant)})</span>
+          ) : (
+            <span className="text-sm text-slate-500">Déclaration du mois à déposer le mois suivant (date limite à vérifier sur impots.gouv.fr).</span>
+          )}
+          <div className="flex gap-2">
+            {decl?.declaree ? (
+              <button className={btnOutline} onClick={annulerDecl}>Annuler « déclarée »</button>
+            ) : (
+              <button className={btnPrimary} onClick={marquer}><Check size={15} /> Marquer comme déclarée</button>
+            )}
+            <button className={btnOutline} onClick={exporter}><Download size={15} /> Export CSV</button>
+          </div>
+        </div>
+      </div>
+
+      {r.acompleter.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-900 flex gap-2">
+          <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+          <div>
+            {r.acompleter.length} commande{r.acompleter.length > 1 ? "s" : ""} reçue{r.acompleter.length > 1 ? "s" : ""} sans date de facture fournisseur ou de règlement : sa TVA n'est pas comptée.
+            <div className="text-xs mt-1">{r.acompleter.map((x) => x.numero).join(", ")}</div>
+          </div>
+        </div>
+      )}
+
+      <Bloc titre="TVA collectée : factures encaissées dans le mois" lignes={r.encaissements} vide="Aucune facture payée ce mois-ci." />
+      <Bloc titre="TVA déductible : commandes d'achat" lignes={r.commandes} vide="Aucune commande ce mois-ci (renseigner la date de facture fournisseur ou de règlement)." />
+      <Bloc titre="TVA déductible : frais réels" lignes={r.frais} vide="Aucun frais saisi ce mois-ci." />
+      <p className="text-xs text-slate-400">Calcul indicatif à faire valider par ton comptable. Seules les factures au taux normal génèrent de la TVA : autoliquidation et exonération sont à 0.</p>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Onglet Frais réels                                                      */
+/* ---------------------------------------------------------------------- */
+
+const CATEGORIES = ["Carburant", "Péages", "Outillage", "Matériel", "Hébergement", "Repas", "Fournitures", "Logiciels / abonnements", "Autre"];
+
+function redimensionner(fichier, maxCote, qualite) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(fichier);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxCote / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", qualite).split(",")[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Photo illisible.")); };
+    img.src = url;
+  });
+}
+
+const CHAMPS_LECTURE = [
+  { key: "fournisseur", label: "Nom du fournisseur / commerçant" },
+  { key: "date", label: "Date de la facture ou du ticket, au format AAAA-MM-JJ" },
+  { key: "ht", label: "Total hors taxes en euros" },
+  { key: "tva", label: "Montant total de TVA en euros (somme de tous les taux)" },
+  { key: "ttc", label: "Total TTC payé en euros" },
+  { key: "categorie", label: "Catégorie de la dépense", options: CATEGORIES },
+];
+
+const VIDE = { fournisseur: "", date: "", ht: "", tva: "", ttc: "", categorie: "Autre", tvaRecuperable: true };
+
+export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePhoto }) {
+  const [mois, setMois] = useState(moisCourant());
+  const [brouillon, setBrouillon] = useState(null); // { champs, photo (base64), incertains, id? }
+  const [lecture, setLecture] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const [vue, setVue] = useState(null); // { src } photo affichée
+  const fichier = useRef(null);
+
+  const duMois = useMemo(() => fraisList.filter((x) => (x.date || "").startsWith(mois)).sort((a, b) => (a.date || "").localeCompare(b.date || "")), [fraisList, mois]);
+  const totalTtc = r2(duMois.reduce((s, x) => s + num(x.ttc), 0));
+  const totalTva = r2(duMois.filter((x) => x.tvaRecuperable !== false).reduce((s, x) => s + num(x.tva), 0));
+
+  const lirePhoto = async (f) => {
+    if (!f) return;
+    setErreur(""); setLecture(true);
+    try {
+      const [pourIA, pourStock] = await Promise.all([redimensionner(f, 1800, 0.8), redimensionner(f, 1100, 0.6)]);
+      const jeton = await auth.currentUser?.getIdToken();
+      let champs = { ...VIDE, date: new Date().toISOString().slice(0, 10) };
+      let incertains = [];
+      try {
+        const rep = await fetch("/api/lire-facture", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${jeton || ""}` },
+          body: JSON.stringify({ image: pourIA, mediaType: "image/jpeg", champs: CHAMPS_LECTURE }),
+        });
+        const j = await rep.json().catch(() => ({}));
+        if (!rep.ok) throw new Error(j.erreur || `Erreur ${rep.status}`);
+        const v = j.valeurs || {};
+        champs = {
+          ...champs,
+          fournisseur: v.fournisseur || "",
+          date: /^\d{4}-\d{2}-\d{2}$/.test(v.date || "") ? v.date : champs.date,
+          ht: v.ht ?? "", tva: v.tva ?? "", ttc: v.ttc ?? "",
+          categorie: CATEGORIES.includes(v.categorie) ? v.categorie : "Autre",
+        };
+        incertains = j.incertains || [];
+      } catch (e) {
+        setErreur(`Lecture automatique impossible (${e.message}). Tu peux saisir les montants à la main, la photo est conservée.`);
+      }
+      setBrouillon({ champs, photo: pourStock, incertains });
+    } catch (e) {
+      setErreur(e.message || "Photo illisible.");
+    } finally {
+      setLecture(false);
+      if (fichier.current) fichier.current.value = "";
+    }
+  };
+
+  const majChamp = (k, v) => setBrouillon((b) => {
+    const champs = { ...b.champs, [k]: v };
+    // Complète le champ manquant parmi HT / TVA / TTC.
+    const ht = num(champs.ht), tva = num(champs.tva), ttc = num(champs.ttc);
+    if (k === "ht" || k === "tva") { if (champs.ht !== "" && champs.tva !== "") champs.ttc = String(r2(ht + tva)); }
+    if (k === "ttc" && champs.ttc !== "" && champs.ht !== "" && champs.tva === "") champs.tva = String(r2(ttc - ht));
+    return { ...b, champs, incertains: b.incertains.filter((x) => x !== k) };
+  });
+
+  const valider = async () => {
+    const c = brouillon.champs;
+    if (!c.date) { setErreur("Indique la date."); return; }
+    if (!(num(c.ttc) > 0)) { setErreur("Indique le montant TTC."); return; }
+    const id = brouillon.id || uid();
+    const item = { id, date: c.date, fournisseur: c.fournisseur.trim(), categorie: c.categorie, ht: r2(num(c.ht)), tva: r2(num(c.tva)), ttc: r2(num(c.ttc)), tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto) };
+    try {
+      if (brouillon.photo) await savePhoto(id, brouillon.photo);
+    } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
+    saveFrais(brouillon.id ? fraisList.map((x) => (x.id === id ? item : x)) : [item, ...fraisList]);
+    if (item.date.slice(0, 7) !== mois) setMois(item.date.slice(0, 7));
+    setBrouillon(null); setErreur("");
+  };
+
+  const modifier = (x) => setBrouillon({ id: x.id, aPhoto: x.photo, photo: null, incertains: [], champs: { fournisseur: x.fournisseur, date: x.date, ht: String(x.ht), tva: String(x.tva), ttc: String(x.ttc), categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false } });
+  const supprimer = async (x) => {
+    if (!window.confirm(`Supprimer ce frais (${x.fournisseur || x.categorie}, ${eur(x.ttc)}) ?`)) return;
+    saveFrais(fraisList.filter((y) => y.id !== x.id));
+    try { if (x.photo) await deletePhoto(x.id); } catch (e) { /* sans importance */ }
+  };
+  const voirPhoto = async (x) => {
+    try { const p = await loadPhoto(x.id); if (p) setVue({ src: `data:image/jpeg;base64,${p}`, titre: `${x.fournisseur || x.categorie} · ${fdate(x.date)}` }); else setErreur("Photo introuvable."); }
+    catch (e) { setErreur("Photo illisible : " + (e.message || e)); }
+  };
+
+  const exporter = async () => {
+    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "TVA récupérable", "Photo"]];
+    duMois.forEach((x) => l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.jpg` : ""]));
+    const avecPhotos = duMois.some((x) => x.photo);
+    if (!avecPhotos) { telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `Frais_reels_${mois}.csv`); return; }
+    try {
+      const JSZipMod = await import("jszip");
+      const JSZip = JSZipMod.default || JSZipMod;
+      const zip = new JSZip();
+      zip.file(`Frais_reels_${mois}.csv`, csv(l));
+      for (const x of duMois) {
+        if (!x.photo) continue;
+        const p = await loadPhoto(x.id);
+        if (p) zip.file(`photos/${x.date}_${x.id.slice(-5)}.jpg`, p, { base64: true });
+      }
+      telecharger(await zip.generateAsync({ type: "blob" }), `Frais_reels_${mois}.zip`);
+    } catch (e) { setErreur("Export impossible : " + (e.message || e)); }
+  };
+
+  const champ = ({ k, label, type = "text", inputMode }) => (
+    <label key={k} className="flex flex-col gap-1 text-sm min-w-0">
+      <span className={`font-medium ${brouillon.incertains.includes(k) ? "text-amber-600" : "text-slate-500"}`}>{label}{brouillon.incertains.includes(k) ? " (à vérifier)" : ""}</span>
+      <input type={type} inputMode={inputMode} value={brouillon.champs[k]} onChange={(e) => majChamp(k, e.target.value)}
+        className={`${inputCls} ${brouillon.incertains.includes(k) ? "border-amber-400 bg-amber-50" : ""}`} />
+    </label>
+  );
+
+  return (
+    <div>
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+        <h2 className="text-xl font-semibold text-slate-800">Frais réels</h2>
+        <SelecteurMois mois={mois} setMois={setMois} />
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">Total TTC du mois</div><div className="text-xl font-semibold text-slate-800 tabular-nums">{eur(totalTtc)}</div></div>
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">dont TVA récupérable</div><div className="text-xl font-semibold text-slate-800 tabular-nums">{eur(totalTva)}</div></div>
+        </div>
+        <div className="mt-3 flex gap-2 flex-wrap">
+          <input ref={fichier} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => lirePhoto(e.target.files?.[0])} />
+          <button className={`${btnCls} bg-slate-900 hover:bg-slate-800 text-white font-semibold flex-1 sm:flex-none`} disabled={lecture} onClick={() => fichier.current?.click()}>
+            <Camera size={16} /> {lecture ? "Lecture en cours…" : "Photographier une facture"}
+          </button>
+          <button className={btnOutline} onClick={() => setBrouillon({ champs: { ...VIDE, date: new Date().toISOString().slice(0, 10) }, photo: null, incertains: [] })}><Plus size={15} /> Saisie manuelle</button>
+          <button className={btnOutline} onClick={exporter} disabled={duMois.length === 0}><Download size={15} /> Export du mois</button>
+        </div>
+      </div>
+
+      {erreur && (
+        <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl p-3 mb-4 flex justify-between gap-2">
+          <span>{erreur}</span><button onClick={() => setErreur("")} aria-label="Fermer"><X size={15} /></button>
+        </div>
+      )}
+
+      {brouillon && (
+        <div className="bg-white border-2 border-amber-300 rounded-xl p-4 mb-4">
+          <div className="font-semibold text-slate-800 mb-1">{brouillon.id ? "Modifier le frais" : brouillon.photo ? "Lecture de la photo" : "Nouveau frais"}</div>
+          {brouillon.photo && <div className="text-xs text-slate-500 mb-3">Vérifie les champs, corrige si besoin, puis valide.</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {champ({ k: "fournisseur", label: "Fournisseur" })}
+            {champ({ k: "date", label: "Date", type: "date" })}
+            {champ({ k: "ht", label: "Montant HT (€)", inputMode: "decimal" })}
+            {champ({ k: "tva", label: "TVA (€)", inputMode: "decimal" })}
+            {champ({ k: "ttc", label: "Montant TTC (€)", inputMode: "decimal" })}
+            <label className="flex flex-col gap-1 text-sm min-w-0">
+              <span className="font-medium text-slate-500">Catégorie</span>
+              <select className={inputCls} value={brouillon.champs.categorie} onChange={(e) => majChamp("categorie", e.target.value)}>
+                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-slate-600 mt-3">
+            <input type="checkbox" checked={brouillon.champs.tvaRecuperable !== false} onChange={(e) => majChamp("tvaRecuperable", e.target.checked)} />
+            TVA récupérable (à décocher si ton comptable l'exclut, par exemple certains carburants)
+          </label>
+          <div className="flex gap-2 mt-4">
+            <button className={btnPrimary} onClick={valider}><Check size={15} /> Valider</button>
+            <button className={btnOutline} onClick={() => { setBrouillon(null); setErreur(""); }}>Annuler</button>
+            {!brouillon.id && <button className={btnOutline} onClick={() => fichier.current?.click()}><Camera size={15} /> Reprendre la photo</button>}
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+        {duMois.length === 0 && <div className="p-6 text-center text-sm text-slate-400">Aucun frais ce mois-ci.</div>}
+        {duMois.map((x) => (
+          <div key={x.id} className="p-3 flex items-center gap-3">
+            <button className="min-w-0 flex-1 text-left" onClick={() => modifier(x)}>
+              <div className="text-sm text-slate-800 truncate">{x.categorie}{x.fournisseur ? ` · ${x.fournisseur}` : ""}</div>
+              <div className="text-xs text-slate-400">{fdate(x.date)} · HT {eur(x.ht)}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
+            </button>
+            <div className="text-right whitespace-nowrap tabular-nums">
+              <div className="text-sm font-medium text-slate-800">{eur(x.ttc)}</div>
+              <div className="text-xs text-slate-400">TVA {eur(x.tva)}</div>
+            </div>
+            {x.photo && <button className="p-2 text-slate-500 hover:text-slate-800" onClick={() => voirPhoto(x)} aria-label="Voir la photo"><ImageIcon size={18} /></button>}
+            <button className="p-2 text-red-500 hover:text-red-700" onClick={() => supprimer(x)} aria-label="Supprimer"><Trash2 size={17} /></button>
+          </div>
+        ))}
+      </div>
+
+      {vue && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex flex-col items-center justify-center p-4" onClick={() => setVue(null)}>
+          <div className="text-white text-sm mb-2">{vue.titre}</div>
+          <img src={vue.src} alt="Facture" className="max-h-[80vh] max-w-full rounded-lg bg-white" />
+          <button className="mt-3 px-4 py-2 rounded-lg bg-white text-slate-800 text-sm" onClick={() => setVue(null)}>Fermer</button>
+        </div>
+      )}
+    </div>
+  );
+}

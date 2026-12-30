@@ -5,10 +5,11 @@ import * as mammoth from "mammoth";
 import { signOut } from "firebase/auth";
 import { collection, doc, getDocs, writeBatch, updateDoc } from "firebase/firestore";
 import { auth, db } from "./firebase.js";
+import { TvaTab, FraisTab } from "./TvaFrais.jsx";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
   Plus, Trash2, Pencil, Copy, ArrowRightLeft, Printer, X, Check, AlertTriangle,
-  ChevronLeft, ChevronDown, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator, MoreHorizontal
+  ChevronLeft, ChevronDown, Search, Zap, CircleDollarSign, Clock, TrendingUp, Upload, Truck, ShoppingCart, FolderOpen, ScrollText, Download, DatabaseBackup, Mail, FileSpreadsheet, ClipboardCheck, LogOut, Calculator, MoreHorizontal, Percent, Camera
 } from "lucide-react";
 
 /* ---------------------------------------------------------------------- */
@@ -5378,6 +5379,9 @@ function CommandeForm({ initial, devisList = [], fournisseurs, clients, commande
       fournisseurId: fournisseurs[0]?.id || "",
       objet: "Pièces détachées",
       refCommandeFournisseur: "",
+      natureTva: "Matériel",
+      dateFactureFournisseur: "",
+      dateReglement: "",
       delaiLivraison: "",
       chantierId: "",
       chantierRepere: "",
@@ -5437,6 +5441,14 @@ function CommandeForm({ initial, devisList = [], fournisseurs, clients, commande
           </Select>
         </Field>
         <Field label="Délai de livraison souhaité"><TextInput value={doc.delaiLivraison} onChange={(e) => setDoc({ ...doc, delaiLivraison: e.target.value })} placeholder="ex. 15 jours" /></Field>
+        <Field label="Nature de l'achat (TVA)">
+          <Select value={doc.natureTva || "Matériel"} onChange={(e) => setDoc({ ...doc, natureTva: e.target.value })}>
+            <option value="Matériel">Matériel (TVA déductible à la facture)</option>
+            <option value="Prestation">Prestation (TVA déductible au règlement)</option>
+          </Select>
+        </Field>
+        <Field label="Date de la facture fournisseur"><TextInput type="date" value={doc.dateFactureFournisseur || ""} onChange={(e) => setDoc({ ...doc, dateFactureFournisseur: e.target.value })} /></Field>
+        <Field label="Date de règlement au fournisseur"><TextInput type="date" value={doc.dateReglement || ""} onChange={(e) => setDoc({ ...doc, dateReglement: e.target.value })} /></Field>
         <Field label="Fournisseur" className="md:col-span-2">
           <PartyAutocomplete
             items={fournisseurs}
@@ -7876,6 +7888,8 @@ const NAV = [
   { key: "devis", label: "Devis", short: "Devis", icon: FileText },
   { key: "factures", label: "Factures", short: "Factures", icon: Receipt },
   { key: "achats", label: "Commandes d'achat", short: "Achats", icon: ShoppingCart },
+  { key: "tva", label: "TVA", short: "TVA", icon: Percent },
+  { key: "frais", label: "Frais réels", short: "Frais", icon: Camera },
   { key: "clients", label: "Clients", short: "Clients", icon: Users },
   { key: "fournisseurs", label: "Fournisseurs", short: "Fourn.", icon: Truck },
   { key: "catalogue", label: "Prestations", short: "Prest.", icon: Package },
@@ -7902,6 +7916,8 @@ export default function App() {
   const [facturesList, setFacturesList] = useState([]);
   const [fournisseurs, setFournisseurs] = useState(SEED_FOURNISSEURS);
   const [commandesList, setCommandesList] = useState([]);
+  const [fraisList, setFraisList] = useState([]);
+  const [tvaDecl, setTvaDecl] = useState({});
   const [cgv, setCgv] = useState({ intro: CGV_INTRO, articles: CGV_ARTICLES_DEFAULT });
   const [gammeMaintenance, setGammeMaintenance] = useState(GAMME_MAINTENANCE_DEFAULT);
   const [preview, setPreview] = useState(null); // { type, doc }
@@ -7910,7 +7926,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-      const [s, legacyClients, cat, d, f, four, cda, cgvData, gammeData] = await Promise.all([
+      const [s, legacyClients, cat, d, f, four, cda, cgvData, gammeData, fraisData, tvaDeclData] = await Promise.all([
         loadKey("settings", DEFAULT_SETTINGS),
         loadKey("clients", []),
         loadKey("catalog", SEED_CATALOG),
@@ -7920,6 +7936,8 @@ export default function App() {
         loadKey("commandes", []),
         loadKey("cgv", { intro: CGV_INTRO, articles: CGV_ARTICLES_DEFAULT }),
         loadKey("gammeMaintenance", GAMME_MAINTENANCE_DEFAULT),
+        loadKey("fraisReels", []),
+        loadKey("tvaDeclarations", {}),
       ]);
 
       // Base de contacts partagée entre applications : si elle est encore
@@ -7950,6 +7968,8 @@ export default function App() {
       setFacturesList(f);
       setFournisseurs(four);
       setCommandesList(cda);
+      setFraisList(Array.isArray(fraisData) ? fraisData : []);
+      setTvaDecl(tvaDeclData && typeof tvaDeclData === "object" ? tvaDeclData : {});
       setCgv(cgvData);
       // Gamme jamais modifiée (identique à la version précédente par défaut) : on passe
       // automatiquement à la version détaillée. Une gamme personnalisée est conservée telle quelle.
@@ -8000,6 +8020,11 @@ export default function App() {
   const saveFacturesList = persist("factures", setFacturesList);
   const saveFournisseurs = persist("fournisseurs", setFournisseurs);
   const saveCommandesList = persist("commandes", setCommandesList);
+  const saveFrais = persist("fraisReels", setFraisList);
+  const saveTvaDecl = persist("tvaDeclarations", setTvaDecl);
+  const loadPhotoFrais = (id) => loadKey(`fraisPhoto-${id}`, null);
+  const savePhotoFrais = (id, b64) => saveKey(`fraisPhoto-${id}`, b64);
+  const deletePhotoFrais = (id) => window.storage.delete(`fraisPhoto-${id}`, true);
   const saveCgv = persist("cgv", setCgv);
   const saveGammeMaintenance = persist("gammeMaintenance", setGammeMaintenance);
 
@@ -8405,7 +8430,7 @@ export default function App() {
                   active ? "bg-slate-800 text-amber-400 font-medium border-r-2 border-amber-400" : "hover:bg-slate-800/60 hover:text-white"
                 }`}
               >
-                <Icon size={16} /> {n.label}
+                <Icon size={16} className="shrink-0" /> <span className="lib-long">{n.label}</span><span className="lib-court">{n.short}</span>
               </button>
             );
           })}
@@ -8522,6 +8547,16 @@ export default function App() {
             openPreview={openPreview}
             pendingAction={pendingAction} clearPendingAction={() => setPendingAction(null)}
           />
+        )}
+        {tab === "tva" && (
+          <TvaTab
+            facturesList={facturesList} commandesList={commandesList} fraisList={fraisList} settings={settings}
+            computeTotals={computeTotals} docTaux={docTaux} clients={clients} fournisseurs={fournisseurs}
+            tvaDecl={tvaDecl} saveTvaDecl={saveTvaDecl}
+          />
+        )}
+        {tab === "frais" && (
+          <FraisTab fraisList={fraisList} saveFrais={saveFrais} loadPhoto={loadPhotoFrais} savePhoto={savePhotoFrais} deletePhoto={deletePhotoFrais} />
         )}
         {tab === "clients" && (
           <ClientsTab
