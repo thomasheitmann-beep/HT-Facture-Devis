@@ -300,7 +300,17 @@ const CHAMPS_LECTURE = [
 const champsLecture = (cats) => CHAMPS_LECTURE.map((c) => (c.key === "categorie" ? { ...c, options: cats } : c));
 
 const CLES_MONTANTS = ["ht20", "tva20", "ht10", "tva10", "ht55", "tva55", "ht0"];
-const VIDE = { beneficiaires: [""], devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
+const BENEF_VIDE = { clientId: "", prenom: "", nom: "", societe: "" };
+const benefRempli = (b) => Boolean((b.prenom || "").trim() || (b.nom || "").trim() || (b.societe || "").trim());
+const libelleBenef = (b) => { const pn = `${(b.prenom || "").trim()} ${(b.nom || "").trim()}`.trim(); const so = (b.societe || "").trim(); return pn && so ? `${pn} (${so})` : pn || so; };
+// Contacts proposés pour un client : contact principal + autres contacts de la fiche.
+function contactsDuClient(c) {
+  if (!c) return [];
+  const noms = [c.contact, ...((c.contacts || []).map((x) => x.nom))].map((x) => String(x || "").trim()).filter(Boolean);
+  return [...new Set(noms)];
+}
+const decoupeNom = (full) => { const m = String(full || "").trim().split(/\s+/); return m.length > 1 ? { prenom: m[0], nom: m.slice(1).join(" ") } : { prenom: "", nom: m[0] || "" }; };
+const VIDE = { benefs: [{ ...BENEF_VIDE }], devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
 
 // Totaux HT / TVA / TTC d'après la ventilation saisie.
 function totauxChamps(c) {
@@ -318,7 +328,7 @@ export function ventilationFrais(x) {
   return [{ taux: proche, ht, tva }];
 }
 const champsDepuisVentil = (x) => {
-  const c = { beneficiaires: x.beneficiaires && x.beneficiaires.length ? [...x.beneficiaires] : [""], devisId: x.devisId || "", fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
+  const c = { benefs: Array.isArray(x.benefs) && x.benefs.length ? x.benefs.map((b) => ({ ...BENEF_VIDE, ...b })) : (x.beneficiaires || []).length ? x.beneficiaires.map((id, i) => ({ ...BENEF_VIDE, clientId: id, societe: (x.beneficiairesNoms || [])[i] || "" })) : [{ ...BENEF_VIDE }], devisId: x.devisId || "", fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
   ventilationFrais(x).forEach((l) => {
     const k = l.taux === 20 ? "20" : l.taux === 10 ? "10" : l.taux === 5.5 ? "55" : null;
     if (k) { c["ht" + k] = String(l.ht); c["tva" + k] = String(l.tva); } else c.ht0 = String(l.ht);
@@ -420,8 +430,8 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
       ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
     ];
-    const ids = CATEGORIES_BENEFICIAIRES.includes(c.categorie) ? [...new Set((c.beneficiaires || []).filter(Boolean))] : [];
-    const item = { id, beneficiaires: ids, beneficiairesNoms: ids.map((i) => clients.find((k) => k.id === i)?.societe || ""), devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: (c.categorie || "").trim() || "Autre", ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
+    const benefs = CATEGORIES_BENEFICIAIRES.includes(c.categorie) ? (c.benefs || []).filter(benefRempli).map((b) => ({ clientId: b.clientId || "", prenom: (b.prenom || "").trim(), nom: (b.nom || "").trim(), societe: (b.societe || "").trim() })) : [];
+    const item = { id, benefs, beneficiaires: [...new Set(benefs.map((b) => b.clientId).filter(Boolean))], beneficiairesNoms: benefs.map(libelleBenef), devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: (c.categorie || "").trim() || "Autre", ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
@@ -558,23 +568,46 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           </div>
           {CATEGORIES_BENEFICIAIRES.includes(brouillon.champs.categorie) && (
             <div className="mt-4">
-              <div className="text-sm font-medium text-slate-500 mb-1">Client{(brouillon.champs.beneficiaires || []).length > 1 ? "s" : ""} concerné{(brouillon.champs.beneficiaires || []).length > 1 ? "s" : ""}</div>
-              <div className="flex flex-col gap-2">
-                {(brouillon.champs.beneficiaires || [""]).map((id, i, arr) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <select className={inputCls} value={id} onChange={(e) => majChamp("beneficiaires", arr.map((v, j) => (j === i ? e.target.value : v)))}>
-                      <option value="">Choisir un client…</option>
-                      {[...clients].sort((a, b) => String(a.societe).localeCompare(String(b.societe), "fr")).map((c) => <option key={c.id} value={c.id}>{c.societe}</option>)}
-                    </select>
-                    {arr.length > 1 && (
-                      <button type="button" className="p-2 text-red-500 hover:text-red-700 shrink-0" aria-label="Retirer ce client" onClick={() => majChamp("beneficiaires", arr.filter((_, j) => j !== i))}><X size={17} /></button>
-                    )}
-                  </div>
-                ))}
+              <div className="text-sm font-medium text-slate-500 mb-1">Bénéficiaire{(brouillon.champs.benefs || []).length > 1 ? "s" : ""}</div>
+              <div className="flex flex-col gap-3">
+                {(brouillon.champs.benefs || [{ ...BENEF_VIDE }]).map((b, i, arr) => {
+                  const maj = (patch) => majChamp("benefs", arr.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+                  const cli = clients.find((k) => k.id === b.clientId);
+                  const contacts = contactsDuClient(cli);
+                  return (
+                    <div key={i} className="border border-slate-200 rounded-lg p-3 bg-slate-50">
+                      <div className="flex items-center gap-2">
+                        <select className={inputCls} value={b.clientId} onChange={(e) => {
+                          const k = clients.find((x) => x.id === e.target.value);
+                          if (!k) { maj({ clientId: "" }); return; }
+                          const cs = contactsDuClient(k);
+                          maj({ clientId: k.id, societe: k.societe || "", ...(cs.length === 1 ? decoupeNom(cs[0]) : { prenom: "", nom: "" }) });
+                        }}>
+                          <option value="">Saisie manuelle (hors liste clients)</option>
+                          {[...clients].sort((x, y) => String(x.societe).localeCompare(String(y.societe), "fr")).map((c) => <option key={c.id} value={c.id}>{c.societe}</option>)}
+                        </select>
+                        {arr.length > 1 && (
+                          <button type="button" className="p-2 text-red-500 hover:text-red-700 shrink-0" aria-label="Retirer ce bénéficiaire" onClick={() => majChamp("benefs", arr.filter((_, j) => j !== i))}><X size={17} /></button>
+                        )}
+                      </div>
+                      {contacts.length > 1 && (
+                        <select className={`${inputCls} mt-2`} value="" onChange={(e) => e.target.value && maj(decoupeNom(e.target.value))}>
+                          <option value="">Choisir un contact de ce client…</option>
+                          {contacts.map((n) => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
+                        <input className={inputCls} placeholder="Prénom" value={b.prenom} onChange={(e) => maj({ prenom: e.target.value })} />
+                        <input className={inputCls} placeholder="Nom" value={b.nom} onChange={(e) => maj({ nom: e.target.value })} />
+                        <input className={inputCls} placeholder="Société" value={b.societe} onChange={(e) => maj({ societe: e.target.value })} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              <button type="button" className={`${btnOutline} mt-2`} onClick={() => majChamp("beneficiaires", [...(brouillon.champs.beneficiaires || [""]), ""])}><Plus size={15} /> Ajouter un client</button>
-              {brouillon.champs.categorie === "Cadeaux clients" && (brouillon.champs.beneficiaires || []).filter(Boolean).length > 1 && totauxChamps(brouillon.champs).ttc > 0 && (
-                <div className="text-xs text-slate-500 mt-2">Soit environ {eur(totauxChamps(brouillon.champs).ttc / (brouillon.champs.beneficiaires || []).filter(Boolean).length)} TTC par client (pour le plafond des cadeaux, à vérifier avec ton comptable).</div>
+              <button type="button" className={`${btnOutline} mt-2`} onClick={() => majChamp("benefs", [...(brouillon.champs.benefs || []), { ...BENEF_VIDE }])}><Plus size={15} /> Ajouter un bénéficiaire</button>
+              {brouillon.champs.categorie === "Cadeaux clients" && (brouillon.champs.benefs || []).filter(benefRempli).length > 1 && totauxChamps(brouillon.champs).ttc > 0 && (
+                <div className="text-xs text-slate-500 mt-2">Soit environ {eur(totauxChamps(brouillon.champs).ttc / (brouillon.champs.benefs || []).filter(benefRempli).length)} TTC par bénéficiaire (pour le plafond des cadeaux, à vérifier avec ton comptable).</div>
               )}
             </div>
           )}
