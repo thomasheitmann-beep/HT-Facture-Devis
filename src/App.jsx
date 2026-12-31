@@ -2442,6 +2442,12 @@ function buildDescriptifLines(doc) {
 
 const DEVIS_STATUTS = ["Brouillon", "Envoyé", "Accepté", "Refusé"];
 const FACTURE_STATUTS = ["À émettre", "Émise", "Payée"];
+// Nature de l'opération (mention obligatoire de la facturation électronique à partir de septembre 2027)
+const NATURES_OPERATION = {
+  PS: "Prestation de services",
+  LB: "Livraison de biens",
+  LBPS: "Livraison de biens et prestation de services",
+};
 const COMMANDE_STATUTS = ["Brouillon", "Envoyée", "Confirmée", "Reçue", "Annulée"];
 
 const STATUT_STYLE = {
@@ -3570,6 +3576,9 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
               {!isDevis && !isCommande && doc.refDevisNumero && (
                 <div className="text-slate-500 mt-1">Réf. devis : {doc.refDevisNumero}</div>
               )}
+              {!isDevis && !isCommande && (
+                <div className="text-slate-500 mt-1">Nature de l'opération : {NATURES_OPERATION[doc.natureOperation || "PS"]}</div>
+              )}
               {isDevis && doc.refClient && (
                 <div className="text-slate-500 mt-1">Réf. client : {doc.refClient}</div>
               )}
@@ -4692,7 +4701,7 @@ function DevisForm({ initial, prefill, clients, catalog, devisList, settings, on
 /* Facture form                                                           */
 /* ---------------------------------------------------------------------- */
 
-function FactureForm({ initial, clients, catalog, facturesList, settings, onSave, onCancel, saveClients, openPreview }) {
+export function FactureForm({ initial, clients, catalog, facturesList, settings, onSave, onCancel, saveClients, openPreview }) {
   const [doc, setDoc] = useState(
     initial ? migrateAdresses(initial, clients) : {
       id: uid(),
@@ -4701,6 +4710,7 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
       echeance: addDays(today(), parseDelaiJours(settings.delaiPaiement)),
       statut: "À émettre",
       datePaiement: "",
+      natureOperation: "PS",
       refDevisId: "",
       adresses: applyClientDefaults(null, clients[0]),
       regimeTva: "normal",
@@ -4777,6 +4787,17 @@ function FactureForm({ initial, clients, catalog, facturesList, settings, onSave
             <option value="Acompte">Acompte</option>
             <option value="Solde">Solde</option>
           </Select>
+        </Field>
+        <Field label="Nature de l'opération" className="md:col-span-2">
+          <Select value={doc.natureOperation || "PS"} onChange={(e) => setDoc({ ...doc, natureOperation: e.target.value })}>
+            {Object.entries(NATURES_OPERATION).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </Select>
+          {(() => {
+            const cl = clients.find((c) => c.id === doc.clientId);
+            const regime = doc.regimeTva || "normal";
+            if (!cl || cl.siren || regime !== "normal") return null;
+            return <div className="text-xs text-amber-700 mt-1">SIREN du client manquant : obligatoire sur les factures à partir de septembre 2027 (à compléter sur la fiche client).</div>;
+          })()}
         </Field>
         <Field label="Client" className="md:col-span-2">
           <PartyAutocomplete
@@ -4933,6 +4954,7 @@ function DevisTab({ devisList, saveDevisList, clients, saveClients, catalog, set
       statut: "À émettre",
       refDevisId: d.id,
       refDevisNumero: d.numero,
+      natureOperation: "PS",
       type,
       clientId: d.clientId,
       adresses: migrateAdresses(d, clients).adresses,
@@ -6026,8 +6048,8 @@ export function DossierComptable({ mois, calcul, facturesList, commandesList, fr
       ["Commandes d'achat concernées", achats.length],
       ["Frais réels", frais.length, r2(frais.reduce((s, x) => s + (Number(x.ttc) || 0), 0)), "TTC"],
     ]);
-    add("Ventes", [["N°", "Date émission", "Client", "Statut", "Date paiement", "Total HT", "TVA", "Total TTC", "TVA collectée ce mois (encaissement)"],
-      ...ventes.map((f) => { const tt = t(f); return [f.numero, f.dateEmission, nomClient(f.clientId), f.statut, f.datePaiement || "", r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), f.statut === "Payée" && dans(f.datePaiement) ? r2(tt.tva) : 0]; })]);
+    add("Ventes", [["N°", "Date émission", "Client", "SIREN client", "Nature de l'opération", "Statut", "Date paiement", "Total HT", "TVA", "Total TTC", "TVA collectée ce mois (encaissement)"],
+      ...ventes.map((f) => { const tt = t(f); return [f.numero, f.dateEmission, nomClient(f.clientId), clients.find((c) => c.id === f.clientId)?.siren || "", NATURES_OPERATION[f.natureOperation || "PS"], f.statut, f.datePaiement || "", r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), f.statut === "Payée" && dans(f.datePaiement) ? r2(tt.tva) : 0]; })]);
     add("Achats", [["N°", "Date", "Fournisseur", "Nature", "Facture fournisseur", "Règlement", "Statut", "Total HT", "TVA", "Total TTC", "TVA déductible ce mois"],
       ...achats.map((c) => { const tt = t(c); const d = (c.natureTva === "Prestation" ? c.dateReglement : c.dateFactureFournisseur) || ""; return [c.numero, c.date, nomFourn(c.fournisseurId), c.natureTva || "Matériel", c.dateFactureFournisseur || "", c.dateReglement || "", c.statut, r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), dans(d) ? r2(tt.tva) : 0]; })]);
     const taux = (x, tx) => ventilationFrais(x).filter((l) => l.taux === tx);
