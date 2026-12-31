@@ -81,7 +81,8 @@ function computeTotals(lignes = [], remiseGlobale = 0, tauxTVA = 0.2) {
     sousTotal += computeLineHT(l);
   });
   const rg = Number(remiseGlobale) || 0;
-  const totalHT = Math.max(sousTotal - rg, 0);
+  // Un avoir a un sous-total négatif : on ne ramène pas à 0.
+  const totalHT = sousTotal < 0 ? sousTotal - rg : Math.max(sousTotal - rg, 0);
   const tva = totalHT * (Number(tauxTVA) || 0);
   const ttc = totalHT + tva;
   return { sousTotal, remiseGlobale: rg, totalHT, tva, ttc };
@@ -3434,7 +3435,7 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
   const isCommande = type === "commande";
   const docLabel = isDevis ? "du devis" : isCommande ? "de la commande" : "de la facture";
   const partyLabel = isCommande ? "Fournisseur" : "Client";
-  const titleLabel = isDevis ? "DEVIS" : isCommande ? "BON DE COMMANDE" : (doc.type && doc.type !== "Complète" ? `FACTURE — ${doc.type.toUpperCase()}` : "FACTURE");
+  const titleLabel = isDevis ? "DEVIS" : isCommande ? "BON DE COMMANDE" : doc.type === "Avoir" ? "AVOIR" : (doc.type && doc.type !== "Complète" ? `FACTURE — ${doc.type.toUpperCase()}` : "FACTURE");
 
   const partyEmail = client?.email || "";
   const docKind = isDevis ? "devis" : isCommande ? "commande" : "facture";
@@ -3575,6 +3576,9 @@ function PrintableDoc({ type, doc, client, chantier, addresses, settings, cgv, g
               {!isDevis && !isCommande && client?.clientPublic && client?.codeService && <div className="text-slate-500 mt-1">Code service : {client.codeService}</div>}
               {!isDevis && !isCommande && doc.refDevisNumero && (
                 <div className="text-slate-500 mt-1">Réf. devis : {doc.refDevisNumero}</div>
+              )}
+              {!isDevis && !isCommande && doc.type === "Avoir" && doc.refFactureNumero && (
+                <div className="text-slate-500 mt-1">Avoir sur la facture n° {doc.refFactureNumero}</div>
               )}
               {!isDevis && !isCommande && (
                 <div className="text-slate-500 mt-1">Nature de l'opération : {NATURES_OPERATION[doc.natureOperation || "PS"]}</div>
@@ -4726,6 +4730,8 @@ export function FactureForm({ initial, clients, catalog, facturesList, settings,
   );
 
   const totals = computeTotals(doc.lignes, doc.remiseGlobale, docTaux(doc, settings));
+  // Facture émise ou payée : seuls le statut et la date de paiement restent modifiables (correction par avoir).
+  const verrou = Boolean(initial) && initial.statut !== "À émettre";
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -4758,6 +4764,26 @@ export function FactureForm({ initial, clients, catalog, facturesList, settings,
         </div>
       </div>
 
+      {verrou && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4 flex flex-wrap items-end justify-between gap-3">
+          <div className="text-sm text-amber-900 max-w-xl">
+            {doc.type === "Avoir" ? "Avoir émis" : "Facture émise"} : le contenu n'est plus modifiable. Pour corriger une facture, crée un avoir depuis la liste des factures.
+          </div>
+          <div className="flex gap-3 items-end">
+            <Field label="Statut">
+              <Select value={doc.statut} onChange={(e) => { const statut = e.target.value; setDoc({ ...doc, statut, datePaiement: statut === "Payée" ? (doc.datePaiement || today()) : "" }); }}>
+                <option value="Émise">Émise</option>
+                <option value="Payée">Payée</option>
+              </Select>
+            </Field>
+            <Field label="Date de paiement">
+              <TextInput type="date" value={doc.datePaiement || ""} onChange={(e) => setDoc({ ...doc, datePaiement: e.target.value })} disabled={doc.statut !== "Payée"} />
+            </Field>
+          </div>
+        </div>
+      )}
+
+      <fieldset disabled={verrou} className="min-w-0 border-0 p-0 m-0">
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-4">
         <Field label="Numéro"><TextInput value={doc.numero} disabled /></Field>
         <Field label="Date d'émission">
@@ -4766,6 +4792,8 @@ export function FactureForm({ initial, clients, catalog, facturesList, settings,
         <Field label="Échéance">
           <TextInput type="date" value={doc.echeance} onChange={(e) => setDoc({ ...doc, echeance: e.target.value })} />
         </Field>
+        {!verrou && (
+          <>
         <Field label="Statut">
           <Select
             value={doc.statut}
@@ -4781,11 +4809,14 @@ export function FactureForm({ initial, clients, catalog, facturesList, settings,
         <Field label="Date de paiement">
           <TextInput type="date" value={doc.datePaiement || ""} onChange={(e) => setDoc({ ...doc, datePaiement: e.target.value })} disabled={doc.statut !== "Payée"} />
         </Field>
+          </>
+        )}
         <Field label="Type de facture">
           <Select value={doc.type || "Complète"} onChange={(e) => setDoc({ ...doc, type: e.target.value })}>
             <option value="Complète">Complète</option>
             <option value="Acompte">Acompte</option>
             <option value="Solde">Solde</option>
+            {doc.type === "Avoir" && <option value="Avoir">Avoir</option>}
           </Select>
         </Field>
         <Field label="Nature de l'opération" className="md:col-span-2">
@@ -4856,6 +4887,8 @@ export function FactureForm({ initial, clients, catalog, facturesList, settings,
           <div className="flex justify-between text-slate-900 font-bold border-t border-slate-300 pt-1.5 mt-1.5"><span>TOTAL TTC</span><span>{money(totals.ttc)}</span></div>
         </div>
       </div>
+
+      </fieldset>
 
       <div className="flex justify-end gap-2 mt-5">
         <Btn variant="outline" onClick={onCancel}>Annuler</Btn>
@@ -5211,9 +5244,29 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
   const etroit = useEcranEtroit();
   const compact = useEcranEtroit(640);
 
+  const verrouillee = (f) => f.statut !== "À émettre";
   const remove = (id) => {
+    const f = facturesList.find((x) => x.id === id);
+    if (f && verrouillee(f)) { alert("Une facture émise ne peut pas être supprimée (numérotation continue). Crée un avoir pour l'annuler."); return; }
     if (!confirm("Supprimer cette facture ?")) return;
     saveFacturesList(facturesList.filter((f) => f.id !== id));
+  };
+  const creerAvoir = (f) => {
+    if (f.type === "Avoir") { alert("Un avoir ne peut pas faire l'objet d'un avoir."); return; }
+    if (facturesList.some((x) => x.type === "Avoir" && x.refFactureId === f.id) && !confirm(`Un avoir existe déjà pour la facture ${f.numero}. En créer un autre ?`)) return;
+    if (!confirm(`Créer un avoir qui annule la facture ${f.numero} ?`)) return;
+    const avoir = {
+      ...f,
+      id: uid(),
+      numero: nextNumber(facturesList, settings.numPrefixAvoir || "AV", "numero", settings.numAgencePrefix, settings.numDebutAnneeFiscale),
+      dateEmission: today(), echeance: today(), statut: "À émettre", datePaiement: "",
+      type: "Avoir", refFactureId: f.id, refFactureNumero: f.numero,
+      objet: `Avoir sur facture ${f.numero}`,
+      lignes: (f.lignes || []).map((l) => ({ ...l, id: uid(), qte: -Math.abs(Number(l.qte) || 0) })),
+      remiseGlobale: -(Number(f.remiseGlobale) || 0),
+    };
+    saveFacturesList([avoir, ...facturesList]);
+    setEditing(avoir);
   };
 
   const markPaid = (f) => {
@@ -5296,12 +5349,17 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
                     {compact ? (
                       <MenuActions items={[
                         ...(st !== "Payée" ? [{ label: "Modifier", icon: Pencil, onClick: () => setEditing(f) }] : []),
-                        { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(f.id) },
-                      ]} />
+                        verrouillee(f) && f.type !== "Avoir"
+                          ? { label: "Créer un avoir", icon: ArrowRightLeft, onClick: () => creerAvoir(f) }
+                          : verrouillee(f) ? null
+                          : { label: "Supprimer", icon: Trash2, danger: true, onClick: () => remove(f.id) },
+                      ].filter(Boolean)} />
                     ) : (
                       <>
                         {st !== "Payée" && <BtnIcone title="Modifier" onClick={() => setEditing(f)}><Pencil size={18} /></BtnIcone>}
-                        <BtnIcone title="Supprimer" danger onClick={() => remove(f.id)}><Trash2 size={18} /></BtnIcone>
+                        {verrouillee(f)
+                          ? (f.type !== "Avoir" && <BtnIcone title="Créer un avoir (annuler cette facture)" onClick={() => creerAvoir(f)}><ArrowRightLeft size={18} /></BtnIcone>)
+                          : <BtnIcone title="Supprimer" danger onClick={() => remove(f.id)}><Trash2 size={18} /></BtnIcone>}
                       </>
                     )}
                   </>
@@ -5369,7 +5427,9 @@ function FacturesTab({ facturesList, saveFacturesList, clients, saveClients, cat
                       ><Mail size={15} /></button>
                       <button title="Aperçu / Imprimer" onClick={() => openPreview("facture", f)} className="p-1.5 text-slate-400 hover:text-amber-600"><Printer size={15} /></button>
                       <button title="Modifier" onClick={() => setEditing(f)} className="p-1.5 text-slate-400 hover:text-slate-700"><Pencil size={15} /></button>
-                      <button title="Supprimer" onClick={() => remove(f.id)} className="p-1.5 text-slate-400 hover:text-red-600"><Trash2 size={15} /></button>
+                      {verrouillee(f)
+                        ? (f.type !== "Avoir" && <button title="Créer un avoir (annuler cette facture)" onClick={() => creerAvoir(f)} className="p-1.5 text-slate-400 hover:text-amber-600"><ArrowRightLeft size={15} /></button>)
+                        : <button title="Supprimer" onClick={() => remove(f.id)} className="p-1.5 text-slate-400 hover:text-red-600"><Trash2 size={15} /></button>}
                     </div>
                   </td>
                 </tr>
@@ -5997,7 +6057,7 @@ export function DossierComptable({ mois, calcul, facturesList, commandesList, fr
   const [msg, setMsg] = useState("");
   const dans = (d) => (d || "").startsWith(mois);
   const emises = facturesList.filter((f) => ["Émise", "Payée"].includes(f.statut) && dans(f.dateEmission));
-  const encaisseesAnterieures = facturesList.filter((f) => f.statut === "Payée" && dans(f.datePaiement) && !emises.includes(f));
+  const encaisseesAnterieures = facturesList.filter((f) => f.type !== "Avoir" && f.statut === "Payée" && dans(f.datePaiement) && !emises.includes(f));
   const ventes = [...emises, ...encaisseesAnterieures];
   const achats = commandesList.filter((c) => !["Brouillon", "Annulée"].includes(c.statut) && [c.date, c.dateFactureFournisseur, c.dateReglement].some(dans));
   const frais = fraisList.filter((x) => dans(x.date));
@@ -6049,7 +6109,7 @@ export function DossierComptable({ mois, calcul, facturesList, commandesList, fr
       ["Frais réels", frais.length, r2(frais.reduce((s, x) => s + (Number(x.ttc) || 0), 0)), "TTC"],
     ]);
     add("Ventes", [["N°", "Date émission", "Client", "SIREN client", "Nature de l'opération", "Statut", "Date paiement", "Total HT", "TVA", "Total TTC", "TVA collectée ce mois (encaissement)"],
-      ...ventes.map((f) => { const tt = t(f); return [f.numero, f.dateEmission, nomClient(f.clientId), clients.find((c) => c.id === f.clientId)?.siren || "", NATURES_OPERATION[f.natureOperation || "PS"], f.statut, f.datePaiement || "", r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), f.statut === "Payée" && dans(f.datePaiement) ? r2(tt.tva) : 0]; })]);
+      ...ventes.map((f) => { const tt = t(f); return [f.numero, f.dateEmission, nomClient(f.clientId), clients.find((c) => c.id === f.clientId)?.siren || "", NATURES_OPERATION[f.natureOperation || "PS"], f.statut, f.datePaiement || "", r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), (f.type === "Avoir" ? (dans(f.dateEmission) && facturesList.find((o) => o.id === f.refFactureId)?.statut === "Payée") : (f.statut === "Payée" && dans(f.datePaiement))) ? r2(tt.tva) : 0]; })]);
     add("Achats", [["N°", "Date", "Fournisseur", "Nature", "Facture fournisseur", "Règlement", "Statut", "Total HT", "TVA", "Total TTC", "TVA déductible ce mois"],
       ...achats.map((c) => { const tt = t(c); const d = (c.natureTva === "Prestation" ? c.dateReglement : c.dateFactureFournisseur) || ""; return [c.numero, c.date, nomFourn(c.fournisseurId), c.natureTva || "Matériel", c.dateFactureFournisseur || "", c.dateReglement || "", c.statut, r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), dans(d) ? r2(tt.tva) : 0]; })]);
     const taux = (x, tx) => ventilationFrais(x).filter((l) => l.taux === tx);
@@ -7379,7 +7439,9 @@ function CGVPrintView({ cgv, settings, onClose }) {
 /* Settings tab                                                           */
 /* ---------------------------------------------------------------------- */
 
-function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, onExportExcel, onExportSuiviComplet, backupCounts }) {
+function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, onExportExcel, onExportSuiviComplet, onResetTest, backupCounts }) {
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [texteReset, setTexteReset] = useState("");
   const [form, setForm] = useState(settings);
   const dirty = JSON.stringify(form) !== JSON.stringify(settings);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -7521,6 +7583,27 @@ function SettingsTab({ settings, saveSettings, onExportBackup, onImportBackup, o
           <Btn variant="outline" onClick={() => backupInputRef.current?.click()}><Upload size={15} /> Restaurer une sauvegarde</Btn>
           <input ref={backupInputRef} type="file" accept=".json,application/json" className="hidden" onChange={handleImportFile} />
         </div>
+      </div>
+
+      <h3 className="font-semibold text-slate-800 mb-4">Données de test</h3>
+      <div className="bg-white border border-red-200 rounded-xl p-5 mb-6">
+        <p className="text-sm text-slate-600 mb-3">
+          Avant le démarrage de l'activité : supprime tous les <strong>devis, factures, commandes d'achat, frais réels</strong> (et leurs photos),
+          les déclarations de TVA et les envois au comptable, et remet la numérotation à 001. Les clients, fournisseurs, catalogue, CGV,
+          paramètres et chiffrages sont conservés. Une sauvegarde complète est téléchargée avant la suppression.
+        </p>
+        {!confirmReset ? (
+          <Btn variant="danger" onClick={() => setConfirmReset(true)}><Trash2 size={15} /> Supprimer les données de test…</Btn>
+        ) : (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-slate-500 font-medium">Tape SUPPRIMER pour confirmer</span>
+              <input value={texteReset} onChange={(e) => setTexteReset(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-base sm:text-sm" autoCapitalize="characters" />
+            </label>
+            <Btn variant="primary" disabled={texteReset.trim().toUpperCase() !== "SUPPRIMER"} onClick={async () => { await onResetTest(); setConfirmReset(false); setTexteReset(""); }}>Supprimer définitivement</Btn>
+            <Btn variant="ghost" onClick={() => { setConfirmReset(false); setTexteReset(""); }}>Annuler</Btn>
+          </div>
+        )}
       </div>
 
       <h3 className="font-semibold text-slate-800 mb-4">Export comptable (Excel)</h3>
@@ -8195,6 +8278,15 @@ export default function App() {
   const saveCgv = persist("cgv", setCgv);
   const saveGammeMaintenance = persist("gammeMaintenance", setGammeMaintenance);
 
+  const resetDonneesTest = async () => {
+    try {
+      exportBackup();
+      await new Promise((r) => setTimeout(r, 800));
+      await Promise.all(fraisList.map((x) => deletePhotoFrais(x.id).catch(() => {})));
+      saveDevisList([]); saveFacturesList([]); saveCommandesList([]); saveFrais([]); saveTvaDecl({}); saveEnvoisCompta({});
+      alert("Données de test supprimées. La sauvegarde a été téléchargée.");
+    } catch (e) { alert("Suppression impossible : " + (e?.message || e)); }
+  };
   const exportBackup = () => {
     const payload = {
       app: "ht-devis-facture",
@@ -8760,7 +8852,7 @@ export default function App() {
         {tab === "parametres" && (
           <SettingsTab
             settings={settings} saveSettings={saveSettings}
-            onExportBackup={exportBackup} onImportBackup={importBackup} onExportExcel={exportExcel} onExportSuiviComplet={exportSuiviComplet}
+            onExportBackup={exportBackup} onImportBackup={importBackup} onExportExcel={exportExcel} onExportSuiviComplet={exportSuiviComplet} onResetTest={resetDonneesTest}
             backupCounts={{
               clients: clients.length, devis: devisList.length, factures: facturesList.length,
               commandes: commandesList.length, fournisseurs: fournisseurs.length, catalog: catalog.length,

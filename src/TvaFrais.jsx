@@ -83,11 +83,14 @@ export function calculerTvaMois({ mois, facturesList, commandesList, fraisList, 
   const nomClient = (id) => clients.find((c) => c.id === id)?.societe || "";
   const nomFourn = (id) => fournisseurs.find((f) => f.id === id)?.raisonSociale || "";
 
-  const encaissements = facturesList
-    .filter((f) => f.statut === "Payée" && (f.datePaiement || "").startsWith(mois))
+  // Un avoir émis sur une facture déjà encaissée régularise la TVA collectée (montants négatifs) le mois de son émission.
+  const avoirs = facturesList.filter((f) => f.type === "Avoir" && ["Émise", "Payée"].includes(f.statut) && (f.dateEmission || "").startsWith(mois)
+    && facturesList.find((o) => o.id === f.refFactureId)?.statut === "Payée");
+  const encaissements = [...facturesList
+    .filter((f) => f.type !== "Avoir" && f.statut === "Payée" && (f.datePaiement || "").startsWith(mois)), ...avoirs]
     .map((f) => {
       const t = computeTotals(f.lignes, f.remiseGlobale, docTaux(f, settings));
-      return { id: f.id, numero: f.numero, tiers: nomClient(f.clientId), date: f.datePaiement, ht: r2(t.totalHT), tva: r2(t.tva), ttc: r2(t.ttc), taux: docTaux(f, settings), regime: f.regimeTva };
+      return { id: f.id, numero: f.numero, tiers: nomClient(f.clientId), date: f.type === "Avoir" ? f.dateEmission : f.datePaiement, ht: r2(t.totalHT), tva: r2(t.tva), ttc: r2(t.ttc), taux: docTaux(f, settings), regime: f.regimeTva };
     });
 
   const commandes = [];
