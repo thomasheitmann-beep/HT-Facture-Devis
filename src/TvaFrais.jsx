@@ -251,6 +251,7 @@ const CATEGORIES = [
   "Téléphone / internet", "Logiciels / abonnements", "Assurances", "Frais bancaires", "Autre",
 ];
 // Catégories dont la TVA demande une vérification particulière (plafonds, justification des invités…).
+const CATEGORIES_BENEFICIAIRES = ["Cadeaux clients", "Invitations / réceptions"];
 const CATEGORIES_TVA_A_VERIFIER = ["Cadeaux clients", "Invitations / réceptions", "Repas", "Hébergement"];
 
 function redimensionner(fichier, maxCote, qualite) {
@@ -292,7 +293,7 @@ const CHAMPS_LECTURE = [
 const champsLecture = (cats) => CHAMPS_LECTURE.map((c) => (c.key === "categorie" ? { ...c, options: cats } : c));
 
 const CLES_MONTANTS = ["ht20", "tva20", "ht10", "tva10", "ht55", "tva55", "ht0"];
-const VIDE = { devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
+const VIDE = { beneficiaires: [""], devisId: "", fournisseur: "", date: "", ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "", categorie: "Autre", tvaRecuperable: true };
 
 // Totaux HT / TVA / TTC d'après la ventilation saisie.
 function totauxChamps(c) {
@@ -310,7 +311,7 @@ export function ventilationFrais(x) {
   return [{ taux: proche, ht, tva }];
 }
 const champsDepuisVentil = (x) => {
-  const c = { devisId: x.devisId || "", fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
+  const c = { beneficiaires: x.beneficiaires && x.beneficiaires.length ? [...x.beneficiaires] : [""], devisId: x.devisId || "", fournisseur: x.fournisseur || "", date: x.date, categorie: x.categorie, tvaRecuperable: x.tvaRecuperable !== false, ht20: "", tva20: "", ht10: "", tva10: "", ht55: "", tva55: "", ht0: "" };
   ventilationFrais(x).forEach((l) => {
     const k = l.taux === 20 ? "20" : l.taux === 10 ? "10" : l.taux === 5.5 ? "55" : null;
     if (k) { c["ht" + k] = String(l.ht); c["tva" + k] = String(l.tva); } else c.ht0 = String(l.ht);
@@ -412,7 +413,8 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
       ...TAUX.map((x) => ({ taux: x.t, ht: r2(num(c["ht" + x.k])), tva: r2(num(c["tva" + x.k])) })).filter((l) => l.ht || l.tva),
       ...(num(c.ht0) ? [{ taux: 0, ht: r2(num(c.ht0)), tva: 0 }] : []),
     ];
-    const item = { id, devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: (c.categorie || "").trim() || "Autre", ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
+    const ids = CATEGORIES_BENEFICIAIRES.includes(c.categorie) ? [...new Set((c.beneficiaires || []).filter(Boolean))] : [];
+    const item = { id, beneficiaires: ids, beneficiairesNoms: ids.map((i) => clients.find((k) => k.id === i)?.societe || ""), devisId: c.devisId || "", date: c.date, fournisseur: c.fournisseur.trim(), categorie: (c.categorie || "").trim() || "Autre", ht: tot.ht, tva: tot.tva, ttc: tot.ttc, ventil, tvaRecuperable: c.tvaRecuperable !== false, photo: Boolean(brouillon.photo) || Boolean(brouillon.aPhoto), photoType: brouillon.photo ? brouillon.photoType || "image" : brouillon.aPhotoType || "image" };
     try {
       if (brouillon.photo) await savePhoto(id, brouillon.photo);
     } catch (e) { setErreur("Photo non enregistrée : " + (e.message || e)); }
@@ -441,11 +443,11 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
   };
 
   const exporter = async () => {
-    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Photo", "Affaire"]];
+    const l = [["Date", "Fournisseur", "Catégorie", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Photo", "Affaire", "Clients concernés"]];
     duMois.forEach((x) => {
       const v = (t) => ventilationFrais(x).filter((y) => y.taux === t);
       const h = (t) => v(t).reduce((s, y) => s + y.ht, 0), tv = (t) => v(t).reduce((s, y) => s + y.tva, 0);
-      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}` : "", libAffaire(x.devisId)]);
+      l.push([x.date, x.fournisseur, x.categorie, x.ht, x.tva, x.ttc, h(20), tv(20), h(10), tv(10), h(5.5), tv(5.5), h(0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? `photos/${x.date}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}` : "", libAffaire(x.devisId), (x.beneficiairesNoms || []).filter(Boolean).join(" ; ")]);
     });
     const avecPhotos = duMois.some((x) => x.photo);
     if (!avecPhotos) { telecharger(new Blob([csv(l)], { type: "text/csv;charset=utf-8" }), `Frais_reels_${mois}.csv`); return; }
@@ -547,6 +549,28 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
               <span className="font-semibold text-slate-800">TTC {eur(totauxChamps(brouillon.champs).ttc)}</span>
             </div>
           </div>
+          {CATEGORIES_BENEFICIAIRES.includes(brouillon.champs.categorie) && (
+            <div className="mt-4">
+              <div className="text-sm font-medium text-slate-500 mb-1">Client{(brouillon.champs.beneficiaires || []).length > 1 ? "s" : ""} concerné{(brouillon.champs.beneficiaires || []).length > 1 ? "s" : ""}</div>
+              <div className="flex flex-col gap-2">
+                {(brouillon.champs.beneficiaires || [""]).map((id, i, arr) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <select className={inputCls} value={id} onChange={(e) => majChamp("beneficiaires", arr.map((v, j) => (j === i ? e.target.value : v)))}>
+                      <option value="">Choisir un client…</option>
+                      {[...clients].sort((a, b) => String(a.societe).localeCompare(String(b.societe), "fr")).map((c) => <option key={c.id} value={c.id}>{c.societe}</option>)}
+                    </select>
+                    {arr.length > 1 && (
+                      <button type="button" className="p-2 text-red-500 hover:text-red-700 shrink-0" aria-label="Retirer ce client" onClick={() => majChamp("beneficiaires", arr.filter((_, j) => j !== i))}><X size={17} /></button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <button type="button" className={`${btnOutline} mt-2`} onClick={() => majChamp("beneficiaires", [...(brouillon.champs.beneficiaires || [""]), ""])}><Plus size={15} /> Ajouter un client</button>
+              {brouillon.champs.categorie === "Cadeaux clients" && (brouillon.champs.beneficiaires || []).filter(Boolean).length > 1 && totauxChamps(brouillon.champs).ttc > 0 && (
+                <div className="text-xs text-slate-500 mt-2">Soit environ {eur(totauxChamps(brouillon.champs).ttc / (brouillon.champs.beneficiaires || []).filter(Boolean).length)} TTC par client (pour le plafond des cadeaux, à vérifier avec ton comptable).</div>
+              )}
+            </div>
+          )}
           {CATEGORIES_TVA_A_VERIFIER.includes(brouillon.champs.categorie) && (
             <div className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
               TVA à vérifier avec ton comptable pour « {brouillon.champs.categorie} » (plafonds, justification, récupérable ou non).
@@ -570,7 +594,7 @@ export function FraisTab({ fraisList, saveFrais, loadPhoto, savePhoto, deletePho
           <div key={x.id} className="p-3 flex items-center gap-3">
             <button className="min-w-0 flex-1 text-left" onClick={() => modifier(x)}>
               <div className="text-sm text-slate-800 truncate">{x.categorie}{x.fournisseur ? ` · ${x.fournisseur}` : ""}</div>
-              <div className="text-xs text-slate-400">{fdate(x.date)}{x.devisId && libAffaire(x.devisId) ? ` · ${libAffaire(x.devisId).split(" · ")[0]}` : ""} · HT {eur(x.ht)}{(() => { const t = ventilationFrais(x).filter((l) => l.tva > 0).map((l) => String(l.taux).replace(".", ",") + " %"); return t.length > 1 ? ` · TVA ${t.join(" + ")}` : ""; })()}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
+              <div className="text-xs text-slate-400">{fdate(x.date)}{(x.beneficiairesNoms || []).filter(Boolean).length ? ` · ${x.beneficiairesNoms.filter(Boolean).join(", ")}` : ""}{x.devisId && libAffaire(x.devisId) ? ` · ${libAffaire(x.devisId).split(" · ")[0]}` : ""} · HT {eur(x.ht)}{(() => { const t = ventilationFrais(x).filter((l) => l.tva > 0).map((l) => String(l.taux).replace(".", ",") + " %"); return t.length > 1 ? ` · TVA ${t.join(" + ")}` : ""; })()}{x.tvaRecuperable === false ? " · TVA non récupérable" : ""}</div>
             </button>
             <div className="text-right whitespace-nowrap tabular-nums">
               <div className="text-sm font-medium text-slate-800">{eur(x.ttc)}</div>
