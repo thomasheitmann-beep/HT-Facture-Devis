@@ -5,7 +5,7 @@ import * as mammoth from "mammoth";
 import { signOut } from "firebase/auth";
 import { collection, doc, getDocs, writeBatch, updateDoc } from "firebase/firestore";
 import { auth, db } from "./firebase.js";
-import { TvaTab, FraisTab } from "./TvaFrais.jsx";
+import { TvaTab, FraisTab, ventilationFrais, libelleMois, decalerMois, moisCourant } from "./TvaFrais.jsx";
 import {
   LayoutDashboard, FileText, Receipt, Users, Package, Settings as SettingsIcon,
   Plus, Trash2, Pencil, Copy, ArrowRightLeft, Printer, X, Check, AlertTriangle,
@@ -150,7 +150,7 @@ function parseDelaiJours(text, fallback = 30) {
 /* Default / seed data                                                    */
 /* ---------------------------------------------------------------------- */
 
-const DEFAULT_SETTINGS = {
+export const DEFAULT_SETTINGS = {
   entreprise: "HT Maintenance",
   dirigeant: "Thomas",
   adresse: "",
@@ -5965,6 +5965,141 @@ function AlphabetIndex({ available, anchorPrefix, tableRef }) {
   );
 }
 
+
+/* ---------------------------------------------------------------------- */
+/* Dossier mensuel pour l'expert-comptable                                 */
+/* ---------------------------------------------------------------------- */
+export function DossierComptable({ mois, calcul, facturesList, commandesList, fraisList, clients, fournisseurs, settings, saveSettings, envois, saveEnvois, loadPhoto }) {
+  const [email, setEmail] = useState(settings.emailComptable || "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const dans = (d) => (d || "").startsWith(mois);
+  const emises = facturesList.filter((f) => ["Émise", "Payée"].includes(f.statut) && dans(f.dateEmission));
+  const encaisseesAnterieures = facturesList.filter((f) => f.statut === "Payée" && dans(f.datePaiement) && !emises.includes(f));
+  const ventes = [...emises, ...encaisseesAnterieures];
+  const achats = commandesList.filter((c) => !["Brouillon", "Annulée"].includes(c.statut) && [c.date, c.dateFactureFournisseur, c.dateReglement].some(dans));
+  const frais = fraisList.filter((x) => dans(x.date));
+  const envoi = envois[mois];
+  const nomMois = libelleMois(mois);
+  const vide = ventes.length + achats.length + frais.length === 0;
+  const t = (d) => computeTotals(d.lignes, d.remiseGlobale, docTaux(d, settings));
+  const nomClient = (id) => clients.find((c) => c.id === id)?.societe || "";
+  const nomFourn = (id) => fournisseurs.find((f) => f.id === id)?.raisonSociale || "";
+
+  const enregistrerEmail = () => { if ((settings.emailComptable || "") !== email.trim()) saveSettings({ ...settings, emailComptable: email.trim() }); };
+
+  const fabriquer = async () => {
+    const [{ renderToStaticMarkup }, JSZipMod] = await Promise.all([import("react-dom/server"), import("jszip")]);
+    const JSZip = JSZipMod.default || JSZipMod;
+    const css = Array.from(document.styleSheets).map((ss) => { try { return Array.from(ss.cssRules).map((r) => r.cssText).join("\n"); } catch { return ""; } }).join("\n");
+    const page = (titre, body) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${titre}</title><style>${css}\n.no-print{display:none!important}.no-print-parent{position:static!important;background:none!important;overflow:visible!important;display:block!important;padding:0!important}</style></head><body style="margin:0;background:#fff">${body}</body></html>`;
+    const safe = (x) => String(x || "doc").replace(/[^\w.-]+/g, "_");
+    const rendu = (type, d) => {
+      const party = type === "commande" ? fournisseurs.find((f) => f.id === d.fournisseurId) : clients.find((c) => c.id === d.clientId);
+      const addresses = buildPrintAddresses(d, party, clients, type === "commande" ? ROLES_COMMANDE : ROLES_DOC);
+      return renderToStaticMarkup(React.createElement(PrintableDoc, { type, doc: d, client: party, chantier: null, addresses, settings, onClose: () => {} }));
+    };
+    const zip = new JSZip();
+    ventes.forEach((f) => zip.file(`Ventes/${safe(f.numero)}.html`, page(f.numero, rendu("facture", f))));
+    achats.forEach((c) => zip.file(`Achats/${safe(c.numero)}.html`, page(c.numero, rendu("commande", c))));
+    let nbJustif = 0;
+    for (const x of frais) {
+      if (!x.photo) continue;
+      try {
+        const b64 = await loadPhoto(x.id);
+        if (b64) { zip.file(`Justificatifs_frais/${x.date}_${safe(x.fournisseur || x.categorie)}_${x.id.slice(-5)}.${x.photoType === "pdf" ? "pdf" : "jpg"}`, b64, { base64: true }); nbJustif++; }
+      } catch { /* justificatif illisible : ignoré */ }
+    }
+
+    const wb = XLSX.utils.book_new();
+    const add = (nom, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), nom);
+    const parTaux = Object.entries(calcul.fraisParTaux || {}).sort((a, b) => b[0] - a[0]);
+    add("Synthèse", [
+      ["Entreprise", settings.entreprise || "HT Maintenance"], ["Période", nomMois], ["Édité le", new Date().toLocaleDateString("fr-FR")], [],
+      ["TVA collectée (sur encaissements du mois)", calcul.collectee],
+      ["TVA déductible : commandes d'achat", calcul.deductibleCommandes],
+      ["TVA déductible : frais réels", calcul.deductibleFrais],
+      ...parTaux.map(([tx, v]) => [`   dont frais à ${String(tx).replace(".", ",")} %`, v]),
+      ["TVA à payer (crédit si négatif)", calcul.resultat], [],
+      ["Factures émises dans le mois", emises.length, r2(emises.reduce((s, f) => s + t(f).totalHT, 0)), "HT"],
+      ["Encaissements du mois", calcul.encaissements.length, r2(calcul.encaissements.reduce((s, x) => s + x.ttc, 0)), "TTC"],
+      ["Commandes d'achat concernées", achats.length],
+      ["Frais réels", frais.length, r2(frais.reduce((s, x) => s + (Number(x.ttc) || 0), 0)), "TTC"],
+    ]);
+    add("Ventes", [["N°", "Date émission", "Client", "Statut", "Date paiement", "Total HT", "TVA", "Total TTC", "TVA collectée ce mois (encaissement)"],
+      ...ventes.map((f) => { const tt = t(f); return [f.numero, f.dateEmission, nomClient(f.clientId), f.statut, f.datePaiement || "", r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), f.statut === "Payée" && dans(f.datePaiement) ? r2(tt.tva) : 0]; })]);
+    add("Achats", [["N°", "Date", "Fournisseur", "Nature", "Facture fournisseur", "Règlement", "Statut", "Total HT", "TVA", "Total TTC", "TVA déductible ce mois"],
+      ...achats.map((c) => { const tt = t(c); const d = (c.natureTva === "Prestation" ? c.dateReglement : c.dateFactureFournisseur) || ""; return [c.numero, c.date, nomFourn(c.fournisseurId), c.natureTva || "Matériel", c.dateFactureFournisseur || "", c.dateReglement || "", c.statut, r2(tt.totalHT), r2(tt.tva), r2(tt.ttc), dans(d) ? r2(tt.tva) : 0]; })]);
+    const taux = (x, tx) => ventilationFrais(x).filter((l) => l.taux === tx);
+    add("Frais réels", [["Date", "Fournisseur", "Catégorie", "Clients concernés", "HT", "TVA", "TTC", "HT 20 %", "TVA 20 %", "HT 10 %", "TVA 10 %", "HT 5,5 %", "TVA 5,5 %", "HT sans TVA", "TVA récupérable", "Justificatif"],
+      ...frais.map((x) => [x.date, x.fournisseur, x.categorie, (x.beneficiairesNoms || []).filter(Boolean).join(" ; "), x.ht, x.tva, x.ttc,
+        taux(x, 20).reduce((s, l) => s + l.ht, 0), taux(x, 20).reduce((s, l) => s + l.tva, 0), taux(x, 10).reduce((s, l) => s + l.ht, 0), taux(x, 10).reduce((s, l) => s + l.tva, 0),
+        taux(x, 5.5).reduce((s, l) => s + l.ht, 0), taux(x, 5.5).reduce((s, l) => s + l.tva, 0), taux(x, 0).reduce((s, l) => s + l.ht, 0), x.tvaRecuperable === false ? "non" : "oui", x.photo ? "oui" : "non"])]);
+    zip.file(`Recapitulatif_${mois}.xlsx`, XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+    zip.file("LISEZ-MOI.txt", `Pièces comptables de ${nomMois} : ${settings.entreprise || "HT Maintenance"}.\nRecapitulatif_${mois}.xlsx : synthèse TVA (à l'encaissement), ventes, achats, frais réels.\nVentes/ et Achats/ : documents à ouvrir dans le navigateur (Fichier > Imprimer > PDF).\nJustificatifs_frais/ : photos et PDF des frais.\n`);
+    const blob = await zip.generateAsync({ type: "blob" });
+    return { blob, nom: `Pieces_comptables_${mois}.zip`, nbJustif };
+  };
+
+  const envoyer = async () => {
+    if (!email.trim()) { setMsg("Renseigne d'abord l'adresse e-mail du comptable."); return; }
+    enregistrerEmail();
+    setBusy(true); setMsg("Préparation du dossier…");
+    try {
+      const { blob, nom } = await fabriquer();
+      const sujet = `${settings.entreprise || "HT Maintenance"} : pièces comptables ${nomMois}`;
+      const corps = `Bonjour,\n\nVeuillez trouver ci-joint les pièces comptables de ${nomMois} :\n- ${ventes.length} facture(s) de vente\n- ${achats.length} commande(s) d'achat\n- ${frais.length} frais réel(s) avec justificatifs\n- le récapitulatif Excel (TVA collectée ${money(calcul.collectee)}, TVA déductible ${money(calcul.deductible)})\n\nCordialement,\n${settings.entreprise || "HT Maintenance"}`;
+      const fichier = new File([blob], nom, { type: "application/zip" });
+      const mailto = `mailto:${encodeURIComponent(email.trim())}?subject=${encodeURIComponent(sujet)}&body=${encodeURIComponent(corps)}`;
+      if (estAppareilIOS() && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+        try { await navigator.share({ files: [fichier], title: sujet, text: corps }); setMsg("Dossier partagé. Pense à le marquer comme envoyé."); }
+        catch (e) { if (e && e.name !== "AbortError") setMsg("Partage impossible : " + (e.message || e)); else setMsg(""); }
+      } else {
+        telechargerBlob(blob, nom);
+        setMsg("Dossier téléchargé. Le mail s'ouvre : glisse le fichier ZIP dedans, puis envoie.");
+        setTimeout(() => { window.location.href = mailto; }, 600);
+      }
+    } catch (e) { setMsg("Préparation impossible : " + (e?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const telecharger = async () => {
+    setBusy(true); setMsg("Préparation du dossier…");
+    try { const { blob, nom } = await fabriquer(); telechargerBlob(blob, nom); setMsg("Dossier téléchargé."); }
+    catch (e) { setMsg("Préparation impossible : " + (e?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const marquer = () => saveEnvois({ ...envois, [mois]: { date: today(), ventes: ventes.length, achats: achats.length, frais: frais.length } });
+  const annuler = () => { const c = { ...envois }; delete c[mois]; saveEnvois(c); };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <div className="font-semibold text-slate-800">Dossier de {nomMois} pour le comptable</div>
+        {envoi ? <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Envoyé le {new Date(envoi.date).toLocaleDateString("fr-FR")}</span>
+          : <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">À envoyer</span>}
+      </div>
+      <div className="text-sm text-slate-600 mb-3">
+        {ventes.length} facture{ventes.length > 1 ? "s" : ""} de vente · {achats.length} commande{achats.length > 1 ? "s" : ""} d'achat · {frais.length} frais réel{frais.length > 1 ? "s" : ""} · récapitulatif Excel de la TVA
+      </div>
+      <label className="flex flex-col gap-1 text-sm mb-3">
+        <span className="font-medium text-slate-500">E-mail du comptable</span>
+        <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={enregistrerEmail} placeholder="comptable@cabinet.fr"
+          className="border border-slate-300 rounded-lg px-3 py-2 text-base sm:text-sm w-full focus:outline-none focus:ring-2 focus:ring-amber-400" />
+      </label>
+      <div className="flex gap-2 flex-wrap">
+        <Btn variant="primary" onClick={envoyer} disabled={busy || vide}><Mail size={15} /> {busy ? "Préparation…" : "Préparer l'e-mail avec le dossier"}</Btn>
+        <Btn variant="outline" onClick={telecharger} disabled={busy || vide}><Download size={15} /> Télécharger le ZIP</Btn>
+        {envoi ? <Btn variant="ghost" onClick={annuler}>Annuler « envoyé »</Btn> : <Btn variant="outline" onClick={marquer} disabled={vide}><Check size={15} /> Marquer comme envoyé</Btn>}
+      </div>
+      {vide && <div className="text-xs text-slate-400 mt-2">Aucune pièce ce mois-ci.</div>}
+      {msg && <div className="text-sm text-slate-600 mt-2">{msg}</div>}
+    </div>
+  );
+}
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 function ClientsTab({ clients, saveClients, devisList, facturesList, commandesList, fraisList = [], fournisseurs = [], cgv, gammeMaintenance, settings, openPreview, openChiffrage }) {
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
@@ -7923,6 +8058,8 @@ export default function App() {
   const [commandesList, setCommandesList] = useState([]);
   const [fraisList, setFraisList] = useState([]);
   const [tvaDecl, setTvaDecl] = useState({});
+  const [envoisCompta, setEnvoisCompta] = useState({});
+  const [tvaMoisInitial, setTvaMoisInitial] = useState("");
   const [cgv, setCgv] = useState({ intro: CGV_INTRO, articles: CGV_ARTICLES_DEFAULT });
   const [gammeMaintenance, setGammeMaintenance] = useState(GAMME_MAINTENANCE_DEFAULT);
   const [preview, setPreview] = useState(null); // { type, doc }
@@ -7931,7 +8068,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-      const [s, legacyClients, cat, d, f, four, cda, cgvData, gammeData, fraisData, tvaDeclData] = await Promise.all([
+      const [s, legacyClients, cat, d, f, four, cda, cgvData, gammeData, fraisData, tvaDeclData, envoisData] = await Promise.all([
         loadKey("settings", DEFAULT_SETTINGS),
         loadKey("clients", []),
         loadKey("catalog", SEED_CATALOG),
@@ -7943,6 +8080,7 @@ export default function App() {
         loadKey("gammeMaintenance", GAMME_MAINTENANCE_DEFAULT),
         loadKey("fraisReels", []),
         loadKey("tvaDeclarations", {}),
+        loadKey("envoisComptable", {}),
       ]);
 
       // Base de contacts partagée entre applications : si elle est encore
@@ -7975,6 +8113,7 @@ export default function App() {
       setCommandesList(cda);
       setFraisList(Array.isArray(fraisData) ? fraisData : []);
       setTvaDecl(tvaDeclData && typeof tvaDeclData === "object" ? tvaDeclData : {});
+      setEnvoisCompta(envoisData && typeof envoisData === "object" ? envoisData : {});
       setCgv(cgvData);
       // Gamme jamais modifiée (identique à la version précédente par défaut) : on passe
       // automatiquement à la version détaillée. Une gamme personnalisée est conservée telle quelle.
@@ -8027,6 +8166,7 @@ export default function App() {
   const saveCommandesList = persist("commandes", setCommandesList);
   const saveFrais = persist("fraisReels", setFraisList);
   const saveTvaDecl = persist("tvaDeclarations", setTvaDecl);
+  const saveEnvoisCompta = persist("envoisComptable", setEnvoisCompta);
   const loadPhotoFrais = (id) => loadKey(`fraisPhoto-${id}`, null);
   const savePhotoFrais = (id, b64) => saveKey(`fraisPhoto-${id}`, b64);
   const deletePhotoFrais = (id) => window.storage.delete(`fraisPhoto-${id}`, true);
@@ -8498,6 +8638,19 @@ export default function App() {
           </div>
         )}
 
+        {tab === "accueil" && (() => {
+          const d0 = new Date(); const dp = new Date(d0.getFullYear(), d0.getMonth() - 1, 1);
+          const moisPrec = `${dp.getFullYear()}-${String(dp.getMonth() + 1).padStart(2, "0")}`;
+          const dans = (x) => (x || "").startsWith(moisPrec);
+          const activite = facturesList.some((f) => dans(f.dateEmission) || dans(f.datePaiement)) || commandesList.some((c) => dans(c.date) || dans(c.dateFactureFournisseur) || dans(c.dateReglement)) || fraisList.some((x) => dans(x.date));
+          if (!activite || envoisCompta[moisPrec]) return null;
+          return (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 flex items-center justify-between gap-3 flex-wrap">
+              <span className="text-sm text-amber-900">Le dossier comptable de {libelleMois(moisPrec)} est prêt à envoyer.</span>
+              <Btn variant="primary" onClick={() => { setTvaMoisInitial(moisPrec); setTab("tva"); }}><Mail size={15} /> Préparer l'envoi</Btn>
+            </div>
+          );
+        })()}
         {tab === "accueil" && (
           <DashboardTab devisList={devisList} facturesList={facturesList} saveFacturesList={saveFacturesList} commandesList={commandesList} clients={clients} fournisseurs={fournisseurs} settings={settings} setTab={setTab} openPreview={openPreview} goToAction={(tabKey, id, action) => { setPendingAction({ tab: tabKey, id, action }); setTab(tabKey); }} />
         )}
@@ -8558,6 +8711,12 @@ export default function App() {
             facturesList={facturesList} commandesList={commandesList} fraisList={fraisList} settings={settings}
             computeTotals={computeTotals} docTaux={docTaux} clients={clients} fournisseurs={fournisseurs}
             tvaDecl={tvaDecl} saveTvaDecl={saveTvaDecl}
+            key={tvaMoisInitial || "courant"} moisInitial={tvaMoisInitial || undefined}
+            renderExtra={(mois, calcul) => (
+              <DossierComptable mois={mois} calcul={calcul} facturesList={facturesList} commandesList={commandesList} fraisList={fraisList}
+                clients={clients} fournisseurs={fournisseurs} settings={settings} saveSettings={saveSettings}
+                envois={envoisCompta} saveEnvois={saveEnvoisCompta} loadPhoto={loadPhotoFrais} />
+            )}
           />
         )}
         {tab === "frais" && (

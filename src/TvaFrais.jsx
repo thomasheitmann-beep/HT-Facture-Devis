@@ -73,6 +73,8 @@ function SelecteurMois({ mois, setMois }) {
 /* ---------------------------------------------------------------------- */
 
 // Commande d'achat : date qui rend la TVA déductible (matériel = facture/livraison, prestation = règlement).
+export { libelleMois, decalerMois, moisCourant };
+
 export function dateTvaCommande(c) {
   return (c.natureTva === "Prestation" ? c.dateReglement : c.dateFactureFournisseur) || "";
 }
@@ -125,8 +127,8 @@ export function calculerTvaMois({ mois, facturesList, commandesList, fraisList, 
 /* Onglet TVA                                                              */
 /* ---------------------------------------------------------------------- */
 
-export function TvaTab({ facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs, tvaDecl, saveTvaDecl }) {
-  const [mois, setMois] = useState(moisCourant());
+export function TvaTab({ facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs, tvaDecl, saveTvaDecl, moisInitial, renderExtra }) {
+  const [mois, setMois] = useState(moisInitial || moisCourant());
   const r = useMemo(
     () => calculerTvaMois({ mois, facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs }),
     [mois, facturesList, commandesList, fraisList, settings, computeTotals, docTaux, clients, fournisseurs]
@@ -218,6 +220,8 @@ export function TvaTab({ facturesList, commandesList, fraisList, settings, compu
           </div>
         </div>
       )}
+
+      {renderExtra && renderExtra(mois, r)}
 
       <Bloc titre="TVA collectée : factures encaissées dans le mois" lignes={r.encaissements} vide="Aucune facture payée ce mois-ci." />
       <Bloc titre="TVA déductible : commandes d'achat" lignes={r.commandes} vide="Aucune commande ce mois-ci (renseigner la date de facture fournisseur ou de règlement)." />
