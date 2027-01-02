@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { LogOut } from "lucide-react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth } from "./firebase.js";
 
@@ -139,10 +140,12 @@ export default function LoginGate({ children }) {
     <>
       <button
         onClick={() => signOut(auth)}
-        className="no-print hidden md:block fixed bottom-12 left-3 z-40 text-xs text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-full px-3 py-1.5 shadow-sm"
-        title={user.email}
+        className="btn-deconnexion no-print hidden md:block fixed bottom-12 left-3 z-40 text-xs text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-full px-3 py-1.5 shadow-sm"
+        title={user.email || "Se déconnecter"}
+        aria-label="Se déconnecter"
       >
-        Se déconnecter
+        <span className="btn-deconnexion-texte">Se déconnecter</span>
+        <LogOut size={16} className="btn-deconnexion-icone" />
       </button>
       {children}
     </>
