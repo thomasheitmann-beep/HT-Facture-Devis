@@ -2427,14 +2427,14 @@ function buildPreambuleText(doc) {
 
 const DESCRIPTIF_PRESETS = [
   "Nettoyage du chantier",
-  "Établissement d'un procès-verbal d'intervention (PVI) en fin d'intervention",
+  "Établissement d'un compte rendu d'intervention (CRI) en fin d'intervention",
   "Contrôle et vérification du bon fonctionnement après intervention",
   "Remise en service des équipements en fin d'intervention",
   "Rédaction d'un rapport technique détaillé",
 ];
 
 // Combine les points spécifiques saisis librement (en premier, ce sont le
-// cœur du devis) et les points standards cochés (nettoyage, PVI...).
+// cœur du devis) et les points standards cochés (nettoyage, CRI...).
 function buildDescriptifLines(doc) {
   const custom = (doc.descriptifTravaux || "").split("\n").map((l) => l.trim()).filter(Boolean);
   const checked = (doc.descriptifChecklist || []).filter((l) => DESCRIPTIF_PRESETS.includes(l));
